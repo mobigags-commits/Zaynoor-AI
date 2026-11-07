@@ -5,6 +5,8 @@ import { Sidebar } from './components/layout/Sidebar';
 import { Footer } from './components/layout/Footer';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { CookieConsent } from './components/layout/CookieConsent';
+import { CustomOrderModal } from './components/common/CustomOrderModal';
+import { FeedbackModal } from './components/common/FeedbackModal';
 
 // Pages
 import { HomePage } from './pages/HomePage';
@@ -32,7 +34,7 @@ import { NotFoundPage } from './pages/NotFoundPage';
 import { ALL_ROUTES } from './data/routesData';
 
 const AppContent: React.FC = () => {
-  const { currentRoute } = useApp();
+  const { currentRoute, isOrderModalOpen, setIsOrderModalOpen, isFeedbackModalOpen, setIsFeedbackModalOpen } = useApp();
 
   const renderRoute = () => {
     switch (currentRoute) {
@@ -127,6 +129,8 @@ const AppContent: React.FC = () => {
       <Footer />
       <CommandPalette />
       <CookieConsent />
+      <CustomOrderModal isOpen={isOrderModalOpen} onClose={() => setIsOrderModalOpen(false)} />
+      <FeedbackModal isOpen={isFeedbackModalOpen} onClose={() => setIsFeedbackModalOpen(false)} />
     </div>
   );
 };

@@ -18,6 +18,11 @@ interface AppContextType {
   setIsCommandPaletteOpen: (open: boolean) => void;
   activeProjectCode: string;
   setActiveProjectCode: (code: string) => void;
+  // Modals
+  isOrderModalOpen: boolean;
+  setIsOrderModalOpen: (open: boolean) => void;
+  isFeedbackModalOpen: boolean;
+  setIsFeedbackModalOpen: (open: boolean) => void;
   // Wallet & Earnings
   wallet: WalletData;
   transactions: Transaction[];
@@ -144,6 +149,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [activeProjectCode, setActiveProjectCode] = useState<string>('');
+  const [isOrderModalOpen, setIsOrderModalOpen] = useState(false);
+  const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
 
   // Wallet and Financial state
   const [currency, setCurrencyState] = useState<'USD' | 'PKR'>(() => {
@@ -407,6 +414,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsCommandPaletteOpen,
         activeProjectCode,
         setActiveProjectCode,
+        isOrderModalOpen,
+        setIsOrderModalOpen,
+        isFeedbackModalOpen,
+        setIsFeedbackModalOpen,
         wallet,
         transactions,
         addDeposit,

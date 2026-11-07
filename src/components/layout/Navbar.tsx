@@ -30,6 +30,8 @@ export const Navbar: React.FC = () => {
     setIsCommandPaletteOpen,
     wallet,
     currency,
+    setIsOrderModalOpen,
+    setIsFeedbackModalOpen,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -179,6 +181,16 @@ export const Navbar: React.FC = () => {
             <span className="text-white font-bold">{user.credits.toLocaleString()}</span>
             <span className="text-[10px] text-rose-300/80">cr</span>
           </div>
+
+          {/* Book Project / Order Button */}
+          <button
+            onClick={() => setIsOrderModalOpen(true)}
+            className="hidden lg:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold text-xs shadow-md shadow-rose-600/30 hover:scale-105 transition-all"
+            title="Book Custom AI Project / Order"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{language === 'ur' ? 'پروجیکٹ آرڈر' : 'Book Project'}</span>
+          </button>
 
           {/* Admin link */}
           <button

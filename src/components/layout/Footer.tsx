@@ -4,7 +4,7 @@ import { AdBanner } from './AdBanner';
 import { Sparkles, Shield, Heart, Globe, ArrowUpRight } from 'lucide-react';
 
 export const Footer: React.FC = () => {
-  const { setCurrentRoute, language, setLanguage } = useApp();
+  const { setCurrentRoute, language, setLanguage, setIsOrderModalOpen, setIsFeedbackModalOpen } = useApp();
 
   const handleLink = (routeId: string) => {
     setCurrentRoute(routeId);
@@ -179,6 +179,12 @@ export const Footer: React.FC = () => {
             </button>
             <button onClick={() => handleLink('contact')} className="hover:text-white transition-colors">
               {language === 'ur' ? 'رابطہ' : 'Contact'}
+            </button>
+            <button onClick={() => setIsOrderModalOpen(true)} className="text-rose-400 hover:text-rose-300 font-semibold transition-colors">
+              {language === 'ur' ? 'کسٹم آرڈر بک کریں' : 'Book Custom Order'}
+            </button>
+            <button onClick={() => setIsFeedbackModalOpen(true)} className="text-amber-400 hover:text-amber-300 font-semibold transition-colors">
+              {language === 'ur' ? 'فیڈ بیک دیں' : 'Give Feedback'}
             </button>
             <button onClick={() => handleLink('earning-hub')} className="hover:text-amber-400 transition-colors">
               {language === 'ur' ? 'مفت کمائی' : 'Earn Cash'}
