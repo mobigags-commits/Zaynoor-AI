@@ -7,6 +7,7 @@ import { CommandPalette } from './components/layout/CommandPalette';
 import { CookieConsent } from './components/layout/CookieConsent';
 import { CustomOrderModal } from './components/common/CustomOrderModal';
 import { FeedbackModal } from './components/common/FeedbackModal';
+import { OfflineIndicator } from './components/common/OfflineIndicator';
 
 // Pages
 import { HomePage } from './pages/HomePage';
@@ -130,6 +131,7 @@ const AppContent: React.FC = () => {
       <Footer />
       <CommandPalette />
       <CookieConsent />
+      <OfflineIndicator />
       <CustomOrderModal isOpen={isOrderModalOpen} onClose={() => setIsOrderModalOpen(false)} />
       <FeedbackModal isOpen={isFeedbackModalOpen} onClose={() => setIsFeedbackModalOpen(false)} />
     </div>

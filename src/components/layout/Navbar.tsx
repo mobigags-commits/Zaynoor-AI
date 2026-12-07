@@ -17,6 +17,7 @@ import {
   Wallet,
   Coins,
 } from 'lucide-react';
+import { PWAInstallButton } from '../common/PWAInstallButton';
 
 export const Navbar: React.FC = () => {
   const {
@@ -192,6 +193,11 @@ export const Navbar: React.FC = () => {
             <span>{language === 'ur' ? 'پروجیکٹ آرڈر' : 'Book Project'}</span>
           </button>
 
+          {/* Install PWA App Button */}
+          <div className="hidden sm:block">
+            <PWAInstallButton compact />
+          </div>
+
           {/* Admin link */}
           <button
             onClick={() => setCurrentRoute('admin')}
@@ -242,6 +248,10 @@ export const Navbar: React.FC = () => {
                 </button>
               );
             })}
+          </div>
+
+          <div className="pt-2">
+            <PWAInstallButton fullWidth />
           </div>
 
           <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
