@@ -53,6 +53,7 @@ const AppContent: React.FC = () => {
       case 'vercel-deploy':
         return <VercelDeployPage />;
       case 'seo-audit':
+      case 'seo-landing':
         return <SEOAuditPage />;
       case 'admin-ads':
         return <AdminAdsPage />;
@@ -121,7 +122,7 @@ const AppContent: React.FC = () => {
         {/* On non-home pages, show the persistent quick-switching sidebar */}
         {!isHome && <Sidebar />}
 
-        <main className="flex-1 flex flex-col min-w-0">
+        <main className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
           {renderRoute()}
         </main>
       </div>

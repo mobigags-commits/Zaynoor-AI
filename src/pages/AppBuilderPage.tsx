@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import {
@@ -17,13 +17,21 @@ import {
 } from 'lucide-react';
 
 export const AppBuilderPage: React.FC = () => {
-  const { language, useCredits } = useApp();
+  const { language, useCredits, pendingPrompt, setPendingPrompt } = useApp();
   const [appName, setAppName] = useState('ZaynoorFlow');
   const [packageName, setPackageName] = useState('ai.zaynoor.flow');
   const [description, setDescription] = useState('An intelligent productivity and task tracker with Material 3 and Jetpack Compose');
   const [isGenerating, setIsGenerating] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string>('app/src/main/java/MainActivity.kt');
   const [copied, setCopied] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (pendingPrompt && pendingPrompt.trim()) {
+      setDescription(pendingPrompt.trim());
+      setPendingPrompt('');
+    }
+  }, [pendingPrompt, setPendingPrompt]);
 
   const [files, setFiles] = useState<Record<string, string>>({
     'app/src/main/java/MainActivity.kt': `package ai.zaynoor.flow
@@ -189,20 +197,28 @@ dependencies {
   });
 
   const handleGenerate = async () => {
+    if (!appName.trim() || !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(packageName.trim())) {
+      setErrorMsg('Please enter a valid App Name and reverse-domain Package Name (e.g. ai.zaynoor.flow).');
+      return;
+    }
+    setErrorMsg(null);
     setIsGenerating(true);
     useCredits(40);
     try {
       const res = await fetch('/api/android-builder/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ appName, packageName, description }),
+        body: JSON.stringify({ appName: appName.trim(), packageName: packageName.trim(), description }),
       });
       const data = await res.json();
       if (data.files) {
         setFiles(data.files);
+      } else {
+        setErrorMsg(data.error || 'Failed to generate Android project files.');
       }
     } catch (err) {
       console.error(err);
+      setErrorMsg('Network error communicating with Android compiler service.');
     } finally {
       setIsGenerating(false);
     }
@@ -223,8 +239,9 @@ dependencies {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${appName}-android-compose-project.txt`;
+    a.download = `${appName.replace(/[^a-zA-Z0-9_-]/g, '') || 'ZaynoorApp'}-android-compose-project.txt`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -275,6 +292,11 @@ dependencies {
 
       {/* Inputs Configuration */}
       <div className="p-4 border-b border-slate-800 bg-slate-900/30">
+        {errorMsg && (
+          <div className="max-w-7xl mx-auto mb-3 p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs">
+            {errorMsg}
+          </div>
+        )}
         <div className="max-w-7xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-3">
           <div>
             <label className="block text-[11px] font-semibold text-slate-400 mb-1">App Name</label>

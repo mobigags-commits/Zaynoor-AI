@@ -37,7 +37,7 @@ export interface DBOrder {
   id: string;
   customerName: string;
   email: string;
-  projectType: 'Website' | 'Android App' | '20-Min Video' | 'Custom AI Solution' | 'API Integration';
+  projectType: string;
   budget: string;
   details: string;
   status: 'pending' | 'in_progress' | 'completed' | 'cancelled';
@@ -66,7 +66,7 @@ export interface DBFeedback {
   name: string;
   email: string;
   rating: number; // 1 to 5
-  category: 'General' | 'UI/UX' | 'Tools' | 'Voice' | 'Billing';
+  category: string;
   comments: string;
   createdAt: string;
 }
@@ -482,6 +482,15 @@ class DatabaseManager {
     this.logAction('FEEDBACK_SUBMITTED', newFb.email, `Rating: ${newFb.rating}★ [${newFb.category}]`);
     this.persist();
     return newFb;
+  }
+
+  public deleteFeedback(id: string): boolean {
+    const index = this.db.feedback.findIndex((f) => f.id === id);
+    if (index === -1) return false;
+    this.db.feedback.splice(index, 1);
+    this.logAction('FEEDBACK_DELETED', 'admin', `Deleted feedback record ${id}`);
+    this.persist();
+    return true;
   }
 
   // ================= AUDIT LOGS =================

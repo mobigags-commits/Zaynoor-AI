@@ -5,8 +5,9 @@ import { AdBanner } from '../components/layout/AdBanner';
 import { Check, Zap, Sparkles, Shield, ArrowRight } from 'lucide-react';
 
 export const PricingPage: React.FC = () => {
-  const { language, setCurrentRoute } = useApp();
+  const { language, setCurrentRoute, user, activatePlan } = useApp();
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'annual'>('annual');
+  const [planNotice, setPlanNotice] = useState<string | null>(null);
 
   const plans = [
     {
@@ -151,16 +152,29 @@ export const PricingPage: React.FC = () => {
           </div>
         </div>
 
+        {planNotice && (
+          <div className="max-w-3xl mx-auto p-4 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-200 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3">
+            <span>{planNotice}</span>
+            <button
+              onClick={() => setCurrentRoute('wallet')}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0"
+            >
+              {language === 'ur' ? 'والٹ دیکھیں' : 'Open Wallet'}
+            </button>
+          </div>
+        )}
+
         {/* Pricing Cards Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
           {plans.map((plan) => {
             const price = billingCycle === 'annual' ? plan.priceAnnual : plan.priceMonthly;
+            const isActiveTier = user.tier.toLowerCase() === plan.id;
             return (
               <div
                 key={plan.id}
                 className={`rounded-3xl p-8 flex flex-col justify-between transition-all relative ${
                   plan.popular
-                    ? 'bg-gradient-to-b from-slate-900 via-rose-950/40 to-slate-950 border-2 border-rose-500 shadow-2xl shadow-rose-950/50 scale-105 z-10'
+                    ? 'bg-gradient-to-b from-slate-900 via-rose-950/40 to-slate-950 border-2 border-rose-500 shadow-2xl shadow-rose-950/50 md:scale-105 z-10'
                     : 'bg-slate-900/60 border border-slate-800'
                 }`}
               >
@@ -196,15 +210,46 @@ export const PricingPage: React.FC = () => {
 
                 <button
                   onClick={() => {
-                    alert(`Selected ${plan.nameEn}. Redirecting to checkout sandbox...`);
+                    if (plan.id === 'free') {
+                      activatePlan('Free', 1000);
+                      setPlanNotice(
+                        language === 'ur'
+                          ? 'اسٹارٹر مفت پلان فعال کر دیا گیا (1,000 کریڈٹس)۔'
+                          : 'Starter Free plan activated with 1,000 monthly credits.'
+                      );
+                    } else if (plan.id === 'pro') {
+                      activatePlan('Pro', 25000);
+                      setPlanNotice(
+                        language === 'ur'
+                          ? 'کریئیٹر پرو پلان فعال کر دیا گیا (25,000 کریڈٹس شامل ہو گئے)!'
+                          : 'Creator Pro plan activated! 25,000 credits added to your workspace.'
+                      );
+                    } else {
+                      activatePlan('Enterprise', 100000);
+                      setPlanNotice(
+                        language === 'ur'
+                          ? 'انٹرپرائز ایلیٹ پلان فعال ہو گیا (100,000 کریڈٹس)۔'
+                          : 'Enterprise Elite plan activated with 100,000 priority credits.'
+                      );
+                    }
                   }}
                   className={`w-full mt-8 py-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 transition-all ${
-                    plan.popular
+                    isActiveTier
+                      ? 'bg-emerald-600/30 border border-emerald-500/50 text-emerald-200'
+                      : plan.popular
                       ? 'bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white shadow-lg shadow-rose-600/30'
                       : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                   }`}
                 >
-                  <span>{language === 'ur' ? plan.ctaUr : plan.ctaEn}</span>
+                  <span>
+                    {isActiveTier
+                      ? language === 'ur'
+                        ? 'موجودہ فعال پلان'
+                        : 'Active Plan'
+                      : language === 'ur'
+                      ? plan.ctaUr
+                      : plan.ctaEn}
+                  </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>

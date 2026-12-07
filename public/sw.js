@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zaynoor-ai-cache-v1';
+const CACHE_NAME = 'zaynoor-ai-cache-v2';
 const PRECACHE_URLS = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (event) => {
@@ -22,28 +22,37 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || event.request.url.startsWith('chrome-extension')) {
+  if (event.request.method !== 'GET' || !event.request.url.startsWith('http')) {
     return;
   }
-  // API requests network-first
-  if (event.request.url.includes('/api/')) {
-    event.respondWith(
-      fetch(event.request).catch(() => caches.match(event.request))
-    );
+
+  const url = new URL(event.request.url);
+
+  // Never serve or cache SEO crawler files or backend API endpoints from SW cache
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/sitemap.xml' ||
+    url.pathname === '/robots.txt' ||
+    url.pathname === '/ads.txt'
+  ) {
+    event.respondWith(fetch(event.request));
     return;
   }
-  // Stale while revalidate for static
+
+  // Stale while revalidate for same-origin static assets
   event.respondWith(
     caches.match(event.request).then((cachedResponse) => {
-      const fetchPromise = fetch(event.request).then((networkResponse) => {
-        if (networkResponse && networkResponse.status === 200) {
-          const responseToCache = networkResponse.clone();
-          caches.open(CACHE_NAME).then((cache) => {
-            cache.put(event.request, responseToCache);
-          });
-        }
-        return networkResponse;
-      }).catch(() => cachedResponse);
+      const fetchPromise = fetch(event.request)
+        .then((networkResponse) => {
+          if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
+            const responseToCache = networkResponse.clone();
+            caches.open(CACHE_NAME).then((cache) => {
+              cache.put(event.request, responseToCache);
+            });
+          }
+          return networkResponse;
+        })
+        .catch(() => cachedResponse);
       return cachedResponse || fetchPromise;
     })
   );

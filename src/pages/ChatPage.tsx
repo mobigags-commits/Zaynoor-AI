@@ -34,7 +34,7 @@ import {
 type ResponseMode = 'text' | 'voice-answer' | 'live-voice';
 
 export const ChatPage: React.FC = () => {
-  const { language, useCredits } = useApp();
+  const { language, useCredits, pendingPrompt, setPendingPrompt } = useApp();
 
   // Chat State
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -53,6 +53,7 @@ export const ChatPage: React.FC = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState('gemini-3.8-flash');
+  const [voiceWarning, setVoiceWarning] = useState<string | null>(null);
 
   // Mode: Text Only vs Voice Answer vs Live Voice Conversation
   const [responseMode, setResponseMode] = useState<ResponseMode>('voice-answer');
@@ -61,6 +62,9 @@ export const ChatPage: React.FC = () => {
   const [isRecording, setIsRecording] = useState(false);
   const [recognitionLang, setRecognitionLang] = useState(language === 'ur' ? 'ur-PK' : 'en-US');
   const recognitionRef = useRef<any>(null);
+  const transcriptRef = useRef<string>('');
+  const responseModeRef = useRef<ResponseMode>(responseMode);
+  const handleSendDirectRef = useRef<(text: string) => void>(() => {});
 
   // Voice TTS State
   const [isPlayingId, setIsPlayingId] = useState<string | null>(null);
@@ -77,6 +81,25 @@ export const ChatPage: React.FC = () => {
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+
+  useEffect(() => {
+    responseModeRef.current = responseMode;
+  }, [responseMode]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, []);
 
   // Populate browser voices
   useEffect(() => {
@@ -190,7 +213,7 @@ export const ChatPage: React.FC = () => {
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      alert(
+      setVoiceWarning(
         language === 'ur'
           ? 'آپ کا براؤزر اسپیچ ریکوگنیشن کی سپورٹ نہیں کرتا۔ برائے مہربانی کروم، ایج یا سفاری استعمال کریں۔'
           : 'Speech recognition is not supported in this browser. Please use Chrome, Edge, or Safari.'
@@ -198,8 +221,9 @@ export const ChatPage: React.FC = () => {
       return;
     }
 
-    // Stop current speech if AI is speaking
+    setVoiceWarning(null);
     stopSpeech();
+    transcriptRef.current = '';
 
     try {
       const recognition = new SpeechRecognition();
@@ -215,9 +239,10 @@ export const ChatPage: React.FC = () => {
 
       recognition.onresult = (event: any) => {
         let transcript = '';
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
+        for (let i = 0; i < event.results.length; ++i) {
           transcript += event.results[i][0].transcript;
         }
+        transcriptRef.current = transcript;
         setInput(transcript);
       };
 
@@ -230,9 +255,10 @@ export const ChatPage: React.FC = () => {
       recognition.onend = () => {
         setIsRecording(false);
         setLiveOrbState('idle');
-        // If in Live Voice Mode and input is non-empty, auto-send
-        if (responseMode === 'live-voice' && input.trim()) {
-          handleSendDirect(input.trim());
+        const finalTranscript = transcriptRef.current.trim();
+        if (responseModeRef.current === 'live-voice' && finalTranscript) {
+          transcriptRef.current = '';
+          handleSendDirectRef.current(finalTranscript);
         }
       };
 
@@ -242,7 +268,7 @@ export const ChatPage: React.FC = () => {
       setIsRecording(false);
       setLiveOrbState('idle');
     }
-  }, [language, recognitionLang, responseMode, input, stopSpeech]);
+  }, [language, recognitionLang, stopSpeech]);
 
   const stopRecording = useCallback(() => {
     if (recognitionRef.current) {
@@ -342,6 +368,16 @@ export const ChatPage: React.FC = () => {
     }
   };
 
+  handleSendDirectRef.current = handleSendDirect;
+
+  useEffect(() => {
+    if (pendingPrompt && pendingPrompt.trim()) {
+      const promptToRun = pendingPrompt.trim();
+      setPendingPrompt('');
+      handleSendDirectRef.current(promptToRun);
+    }
+  }, [pendingPrompt, setPendingPrompt]);
+
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!input.trim() || isLoading) return;
@@ -379,6 +415,7 @@ export const ChatPage: React.FC = () => {
     a.href = url;
     a.download = `zaynoor-ai-transcript-${Date.now()}.txt`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   return (
@@ -752,6 +789,19 @@ export const ChatPage: React.FC = () => {
               <span>Interrupt / Stop</span>
             </button>
           </div>
+        </div>
+      )}
+
+      {voiceWarning && (
+        <div className="bg-amber-950/80 border-b border-amber-500/40 px-6 py-2.5 flex items-center justify-between text-xs text-amber-200 shrink-0">
+          <span>{voiceWarning}</span>
+          <button
+            onClick={() => setVoiceWarning(null)}
+            className="text-amber-300 hover:text-white ml-4"
+            aria-label="Dismiss warning"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 

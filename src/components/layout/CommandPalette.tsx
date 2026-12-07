@@ -13,10 +13,15 @@ export const CommandPalette: React.FC = () => {
     if (isCommandPaletteOpen) {
       setTimeout(() => inputRef.current?.focus(), 50);
       setSelectedIndex(0);
+      const handleEsc = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') setIsCommandPaletteOpen(false);
+      };
+      window.addEventListener('keydown', handleEsc);
+      return () => window.removeEventListener('keydown', handleEsc);
     } else {
       setQuery('');
     }
-  }, [isCommandPaletteOpen]);
+  }, [isCommandPaletteOpen, setIsCommandPaletteOpen]);
 
   const filteredRoutes = ALL_ROUTES.filter((r) => {
     const q = query.toLowerCase();
@@ -43,14 +48,21 @@ export const CommandPalette: React.FC = () => {
     } else if (e.key === 'Enter' && filteredRoutes[selectedIndex]) {
       e.preventDefault();
       handleSelect(filteredRoutes[selectedIndex].id);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsCommandPaletteOpen(false);
     }
   };
 
   if (!isCommandPaletteOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-start justify-center pt-20 px-4">
+    <div
+      onClick={() => setIsCommandPaletteOpen(false)}
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-start justify-center pt-20 px-4"
+    >
       <div
+        onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl bg-slate-900 border border-rose-500/30 rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
         onKeyDown={handleKeyDown}
       >

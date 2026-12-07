@@ -98,7 +98,7 @@ interface AuditLogItem {
 }
 
 export const AdminDashboardPage: React.FC = () => {
-  const { language, setCurrentRoute, user } = useApp();
+  const { language, setCurrentRoute, currentRoute, user, syncWalletFromServer } = useApp();
   const [activeTab, setActiveTab] = useState<
     'overview' | 'contacts' | 'users' | 'orders' | 'payouts' | 'feedback' | 'providers' | 'logs'
   >('overview');
@@ -115,6 +115,11 @@ export const AdminDashboardPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [notification, setNotification] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    type: 'contact' | 'user' | 'order';
+    id: string;
+    label: string;
+  } | null>(null);
 
   // Modals & Inspection
   const [selectedContact, setSelectedContact] = useState<ContactItem | null>(null);
@@ -179,6 +184,16 @@ export const AdminDashboardPage: React.FC = () => {
     loadDatabaseData();
   }, []);
 
+  useEffect(() => {
+    if (currentRoute === 'admin-users') {
+      setActiveTab('users');
+    } else if (currentRoute === 'admin-providers') {
+      setActiveTab('providers');
+    } else if (currentRoute === 'admin-analytics' || currentRoute === 'admin') {
+      setActiveTab('overview');
+    }
+  }, [currentRoute]);
+
   // Contact operations
   const updateContactStatus = async (id: string, status: 'unread' | 'read' | 'replied' | 'archived') => {
     try {
@@ -195,7 +210,6 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const deleteContact = async (id: string) => {
-    if (!confirm(`Permanently remove inquiry ${id} from database?`)) return;
     try {
       await fetch(`/api/admin/contacts/${id}`, { method: 'DELETE' });
       setContacts((prev) => prev.filter((c) => c.id !== id));
@@ -229,7 +243,6 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const deleteUser = async (id: string, name: string) => {
-    if (!confirm(`Delete user account "${name}"?`)) return;
     try {
       await fetch(`/api/admin/users/${id}`, { method: 'DELETE' });
       setUsersList((prev) => prev.filter((u) => u.id !== id));
@@ -270,13 +283,25 @@ export const AdminDashboardPage: React.FC = () => {
   };
 
   const deleteOrder = async (id: string) => {
-    if (!confirm(`Delete order ${id}?`)) return;
     try {
       await fetch(`/api/admin/orders/${id}`, { method: 'DELETE' });
       setOrders((prev) => prev.filter((o) => o.id !== id));
       showNotification(`Order ${id} deleted.`);
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const confirmDeleteAction = async () => {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setPendingDelete(null);
+    if (target.type === 'contact') {
+      await deleteContact(target.id);
+    } else if (target.type === 'user') {
+      await deleteUser(target.id, target.label);
+    } else if (target.type === 'order') {
+      await deleteOrder(target.id);
     }
   };
 
@@ -289,6 +314,7 @@ export const AdminDashboardPage: React.FC = () => {
         body: JSON.stringify({ status }),
       });
       setTransactions((prev) => prev.map((t) => (t.id === id ? { ...t, status } : t)));
+      syncWalletFromServer();
       showNotification(`Transaction ${id} marked as ${status}.`);
     } catch (err) {
       console.error(err);
@@ -387,6 +413,32 @@ export const AdminDashboardPage: React.FC = () => {
             <button onClick={() => setNotification(null)}>
               <X className="w-4 h-4 text-emerald-400" />
             </button>
+          </div>
+        )}
+
+        {/* Inline Delete Confirmation Banner */}
+        {pendingDelete && (
+          <div className="p-4 rounded-xl bg-rose-950/80 border border-rose-500/60 text-rose-100 text-xs flex flex-wrap items-center justify-between gap-3 shadow-xl">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                Permanently remove <strong>{pendingDelete.label}</strong> ({pendingDelete.id}) from database?
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={confirmDeleteAction}
+                className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold"
+              >
+                Confirm Delete
+              </button>
+              <button
+                onClick={() => setPendingDelete(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
 
@@ -548,19 +600,27 @@ export const AdminDashboardPage: React.FC = () => {
                   <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
                     <span>Database Engine: JSON Document Store (Disk-backed)</span>
                     <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> /data/zaynoor-database.json (4.5KB)
+                      <CheckCircle2 className="w-3.5 h-3.5" />{' '}
+                      {serverMetrics?.dbStats
+                        ? `${serverMetrics.dbStats.totalUsers + serverMetrics.dbStats.totalContacts + serverMetrics.dbStats.totalOrders + serverMetrics.dbStats.totalTransactions} Active Records`
+                        : 'Persistent Store Ready'}
                     </span>
                   </div>
                   <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
                     <span>Google GenAI Adapter (gemini-3.8-flash)</span>
                     <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Operational (124ms)
+                      <CheckCircle2 className="w-3.5 h-3.5" />{' '}
+                      {aiTestResult
+                        ? `${aiTestResult.status} (${aiTestResult.latencyMs}ms)`
+                        : serverMetrics
+                        ? `Node ${serverMetrics.nodeVersion} • Up ${serverMetrics.uptimeSeconds}s`
+                        : 'Server Gateway Ready'}
                     </span>
                   </div>
                   <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
                     <span>Node.js Memory RSS / Heap Used</span>
                     <span className="text-slate-300 font-mono">
-                      {serverMetrics ? `${serverMetrics.memory.rssMb}MB / ${serverMetrics.memory.heapUsedMb}MB` : '337MB / 111MB'}
+                      {serverMetrics ? `${serverMetrics.memory.rssMb}MB / ${serverMetrics.memory.heapUsedMb}MB` : 'Loading telemetry...'}
                     </span>
                   </div>
                   <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
@@ -652,6 +712,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
 
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-300">
                 <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase font-semibold">
                   <tr>
@@ -706,7 +767,7 @@ export const AdminDashboardPage: React.FC = () => {
                           <Check className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => deleteContact(c.id)}
+                          onClick={() => setPendingDelete({ type: 'contact', id: c.id, label: c.subject })}
                           className="px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-900 text-slate-200 hover:text-rose-300"
                           title="Delete Ticket"
                         >
@@ -724,6 +785,7 @@ export const AdminDashboardPage: React.FC = () => {
                   )}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {/* Selected Contact Modal */}
@@ -800,6 +862,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
 
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-300">
                 <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase font-semibold">
                   <tr>
@@ -834,7 +897,7 @@ export const AdminDashboardPage: React.FC = () => {
                           +1k Credits
                         </button>
                         <button
-                          onClick={() => deleteUser(u.id, u.name)}
+                          onClick={() => setPendingDelete({ type: 'user', id: u.id, label: u.name })}
                           className="px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-900 text-slate-200 hover:text-rose-300"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -844,6 +907,7 @@ export const AdminDashboardPage: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
 
             {/* Add User Modal */}
@@ -943,6 +1007,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
 
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-300">
                 <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase font-semibold">
                   <tr>
@@ -980,7 +1045,7 @@ export const AdminDashboardPage: React.FC = () => {
                       </td>
                       <td className="p-4 text-right">
                         <button
-                          onClick={() => deleteOrder(o.id)}
+                          onClick={() => setPendingDelete({ type: 'order', id: o.id, label: o.customerName })}
                           className="px-2.5 py-1 rounded bg-slate-800 hover:bg-rose-900 text-slate-200 hover:text-rose-300"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -990,6 +1055,7 @@ export const AdminDashboardPage: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}
@@ -1010,6 +1076,7 @@ export const AdminDashboardPage: React.FC = () => {
             </div>
 
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-300">
                 <thead className="bg-slate-950/80 border-b border-slate-800 text-slate-400 uppercase font-semibold">
                   <tr>
@@ -1070,6 +1137,7 @@ export const AdminDashboardPage: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </div>
         )}

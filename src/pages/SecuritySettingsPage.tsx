@@ -18,12 +18,24 @@ import {
   Laptop,
 } from 'lucide-react';
 
+const getInitialDevKey = (): string => {
+  if (typeof window === 'undefined') return 'zn_key_uninitialized';
+  const existing = localStorage.getItem('zaynoor_dev_key');
+  if (existing) return existing;
+  const generated = `zn_dev_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
+  localStorage.setItem('zaynoor_dev_key', generated);
+  return generated;
+};
+
 export const SecuritySettingsPage: React.FC = () => {
   const { user, language } = useApp();
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
-  const [apiKey, setApiKey] = useState('zn_live_948f20bca3984e01928dfb842a');
+  const [apiKey, setApiKey] = useState<string>(getInitialDevKey);
+  const [showKey, setShowKey] = useState(false);
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [errorNotice, setErrorNotice] = useState<string | null>(null);
+  const [confirmWipe, setConfirmWipe] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -36,18 +48,25 @@ export const SecuritySettingsPage: React.FC = () => {
   };
 
   const handleRegenerateKey = () => {
-    const newKey = `zn_live_${Math.random().toString(36).substring(2)}${Math.random().toString(36).substring(2)}`;
+    const newKey = `zn_dev_${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}`;
     setApiKey(newKey);
+    localStorage.setItem('zaynoor_dev_key', newKey);
+    setErrorNotice(null);
     setSavedNotice('API Key regenerated successfully. Previous key has been revoked.');
     setTimeout(() => setSavedNotice(null), 4000);
   };
 
   const handlePasswordSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword !== confirmPassword) {
-      alert('Passwords do not match');
+    if (newPassword.length < 8) {
+      setErrorNotice('New password must be at least 8 characters long.');
       return;
     }
+    if (newPassword !== confirmPassword) {
+      setErrorNotice('New password and confirmation password do not match.');
+      return;
+    }
+    setErrorNotice(null);
     setSavedNotice('Account security credentials updated successfully.');
     setCurrentPassword('');
     setNewPassword('');
@@ -77,6 +96,13 @@ export const SecuritySettingsPage: React.FC = () => {
           <div className="p-4 rounded-xl bg-emerald-950/60 border border-emerald-500/50 text-emerald-300 text-xs flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>{savedNotice}</span>
+          </div>
+        )}
+
+        {errorNotice && (
+          <div className="p-4 rounded-xl bg-rose-950/60 border border-rose-500/50 text-rose-300 text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{errorNotice}</span>
           </div>
         )}
 
@@ -140,11 +166,18 @@ export const SecuritySettingsPage: React.FC = () => {
 
           <div className="flex items-center gap-2 bg-slate-950 p-2.5 rounded-xl border border-slate-800 font-mono text-xs">
             <input
-              type="text"
+              type={showKey ? 'text' : 'password'}
               readOnly
               value={apiKey}
               className="bg-transparent text-slate-300 flex-1 focus:outline-none"
             />
+            <button
+              type="button"
+              onClick={() => setShowKey((prev) => !prev)}
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px]"
+            >
+              {showKey ? 'Hide' : 'Reveal'}
+            </button>
             <button
               onClick={handleCopyApiKey}
               className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white"
@@ -256,24 +289,41 @@ export const SecuritySettingsPage: React.FC = () => {
                 a.href = url;
                 a.download = `zaynoor_data_export_${Date.now()}.json`;
                 a.click();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
               }}
               className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export All Account Data (JSON)</span>
             </button>
-            <button
-              onClick={() => {
-                if (confirm('Are you sure you want to wipe local session data? Your credentials will reset.')) {
-                  localStorage.clear();
-                  window.location.reload();
-                }
-              }}
-              className="px-4 py-2 rounded-xl bg-rose-900/40 hover:bg-rose-900/80 border border-rose-700/50 text-xs font-semibold text-rose-200 flex items-center gap-1.5"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Wipe Local Cache &amp; Reset</span>
-            </button>
+            {!confirmWipe ? (
+              <button
+                onClick={() => setConfirmWipe(true)}
+                className="px-4 py-2 rounded-xl bg-rose-900/40 hover:bg-rose-900/80 border border-rose-700/50 text-xs font-semibold text-rose-200 flex items-center gap-1.5"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Wipe Local Cache &amp; Reset</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    localStorage.clear();
+                    window.location.reload();
+                  }}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white flex items-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Confirm Wipe</span>
+                </button>
+                <button
+                  onClick={() => setConfirmWipe(false)}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
           </div>
         </div>
 

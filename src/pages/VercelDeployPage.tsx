@@ -22,7 +22,6 @@ import {
 
 export const VercelDeployPage: React.FC = () => {
   const { language, activeProjectCode } = useApp();
-  const [vercelToken, setVercelToken] = useState('vck_live_948201847192847192');
   const [projectName, setProjectName] = useState('zaynoor-app');
   const [targetEnv, setTargetEnv] = useState<'preview' | 'production'>('preview');
   const [buildCommand, setBuildCommand] = useState('npm run build');

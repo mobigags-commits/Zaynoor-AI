@@ -21,10 +21,29 @@ export const SEOHead: React.FC<SEOHeadProps> = ({
   const pageTitle = title || (routeData ? (language === 'ur' ? routeData.nameUr : routeData.nameEn) : 'Zaynoor AI Premium');
   const fullTitle = `${pageTitle} | Zaynoor AI`;
   const metaDesc = description || (routeData ? (language === 'ur' ? routeData.descriptionUr : routeData.descriptionEn) : 'Production-grade AI ecosystem with 70+ AI tools, web and Android builder, long-form video studio, and Vercel deployment.');
-  const canonicalUrl = `https://zaynoor.ai/${currentRoute === 'home' ? '' : currentRoute}`;
+  const routePath = routeData?.path || (currentRoute === 'home' ? '/' : `/${currentRoute}`);
+  const origin =
+    typeof window !== 'undefined' && !window.location.hostname.includes('localhost')
+      ? window.location.origin
+      : 'https://zaynoor.ai';
+  const canonicalUrl = `${origin}${routePath}`;
+  const isPrivateRoute =
+    currentRoute.startsWith('admin') ||
+    currentRoute === '404' ||
+    currentRoute === 'settings' ||
+    currentRoute === 'security';
 
   useEffect(() => {
     document.title = fullTitle;
+
+    // Update robots meta for private/admin/404 vs public indexable pages
+    let robotsMeta = document.querySelector('meta[name="robots"]');
+    if (!robotsMeta) {
+      robotsMeta = document.createElement('meta');
+      robotsMeta.setAttribute('name', 'robots');
+      document.head.appendChild(robotsMeta);
+    }
+    robotsMeta.setAttribute('content', isPrivateRoute ? 'noindex, nofollow' : 'index, follow');
 
     // Update meta description
     let metaDescriptionEl = document.querySelector('meta[name="description"]');

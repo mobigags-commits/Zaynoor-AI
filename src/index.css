@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
@@ -14,6 +15,97 @@
   [dir="rtl"] {
     font-family: var(--font-urdu), var(--font-sans);
   }
+}
+
+/* Light Mode Theme Support (keeps Home crimson hero intact while transforming workspace surfaces) */
+html.light body {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+html.light .bg-slate-950:not(.preserve-dark),
+html.light .bg-slate-950\/95,
+html.light .bg-slate-950\/85 {
+  background-color: #f8fafc !important;
+  color: #0f172a;
+}
+
+html.light .bg-slate-900,
+html.light .bg-slate-900\/80,
+html.light .bg-slate-900\/70,
+html.light .bg-slate-900\/60,
+html.light .bg-slate-900\/50,
+html.light .bg-slate-900\/40,
+html.light .bg-slate-900\/30,
+html.light .bg-slate-900\/90,
+html.light .bg-slate-900\/95 {
+  background-color: #ffffff !important;
+  color: #0f172a;
+}
+
+html.light .bg-slate-950\/80,
+html.light .bg-slate-950\/70,
+html.light .bg-slate-950\/60 {
+  background-color: #f1f5f9 !important;
+}
+
+html.light .bg-slate-800,
+html.light .bg-slate-800\/80 {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+html.light .border-slate-800,
+html.light .border-slate-800\/80,
+html.light .border-slate-800\/60,
+html.light .border-slate-700,
+html.light .border-slate-700\/80,
+html.light .border-slate-700\/60 {
+  border-color: #cbd5e1 !important;
+}
+
+html.light main .text-white:not(.bg-rose-600 *):not(.bg-emerald-600 *):not(.bg-gradient-to-r *):not(.bg-gradient-to-tr *):not(.bg-gradient-to-b *) {
+  color: #0f172a;
+}
+
+html.light main .text-slate-100,
+html.light main .text-slate-200,
+html.light main .text-slate-300 {
+  color: #1e293b;
+}
+
+html.light main .text-slate-400 {
+  color: #475569;
+}
+
+html.light header:not(.bg-rose-950\/80) .text-white,
+html.light header:not(.bg-rose-950\/80) .text-slate-100,
+html.light header:not(.bg-rose-950\/80) .text-slate-200,
+html.light header:not(.bg-rose-950\/80) .text-slate-300 {
+  color: #0f172a;
+}
+
+html.light aside .text-slate-300,
+html.light aside .text-slate-400 {
+  color: #334155;
+}
+
+html.light footer {
+  background-color: #f1f5f9 !important;
+  color: #334155 !important;
+  border-color: #cbd5e1 !important;
+}
+
+html.light footer .text-white {
+  color: #0f172a !important;
+}
+
+/* Keep HomePage Luxury Crimson Hero crisp white in both themes */
+html.light .bg-gradient-to-b.from-\[\#6e030d\] .text-white,
+html.light .bg-gradient-to-b.from-\[\#6e030d\] .text-slate-100,
+html.light .bg-gradient-to-b.from-\[\#6e030d\] .text-slate-200,
+html.light .bg-gradient-to-b.from-\[\#6e030d\] .text-slate-300 {
+  color: #ffffff;
 }
 
 /* Custom scrollbars */

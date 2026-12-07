@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Language, Theme, User, AdSettings, WalletData, Transaction } from '../types';
+import { ALL_ROUTES } from '../data/routesData';
 
 interface AppContextType {
   currentRoute: string;
@@ -10,6 +11,7 @@ interface AppContextType {
   toggleTheme: () => void;
   user: User;
   useCredits: (amount: number) => boolean;
+  activatePlan: (tier: 'Free' | 'Pro' | 'Enterprise', bonusCredits: number) => void;
   adSettings: AdSettings;
   updateAdSettings: (newSettings: Partial<AdSettings>) => void;
   cookieConsent: boolean | null;
@@ -18,6 +20,8 @@ interface AppContextType {
   setIsCommandPaletteOpen: (open: boolean) => void;
   activeProjectCode: string;
   setActiveProjectCode: (code: string) => void;
+  pendingPrompt: string;
+  setPendingPrompt: (prompt: string) => void;
   // Modals
   isOrderModalOpen: boolean;
   setIsOrderModalOpen: (open: boolean) => void;
@@ -33,7 +37,33 @@ interface AppContextType {
   setCurrency: (c: 'USD' | 'PKR') => void;
   approveTransaction: (id: string) => void;
   rejectTransaction: (id: string) => void;
+  syncWalletFromServer: () => Promise<void>;
 }
+
+const resolveRouteFromLocation = (): string => {
+  if (typeof window === 'undefined') return 'home';
+
+  const rawHash = window.location.hash.replace(/^#\/?/, '').trim();
+  if (rawHash) {
+    const byId = ALL_ROUTES.find((r) => r.id === rawHash);
+    if (byId) return byId.id;
+    const byPath = ALL_ROUTES.find((r) => r.path === `/${rawHash}`);
+    if (byPath) return byPath.id;
+    return '404';
+  }
+
+  const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (pathname === '/') return 'home';
+
+  const matchedByPath = ALL_ROUTES.find((r) => r.path === pathname);
+  if (matchedByPath) return matchedByPath.id;
+
+  const trimmed = pathname.replace(/^\//, '');
+  const matchedById = ALL_ROUTES.find((r) => r.id === trimmed);
+  if (matchedById) return matchedById.id;
+
+  return '404';
+};
 
 const defaultUser: User = {
   name: 'Zaynoor Architect',
@@ -116,13 +146,19 @@ const defaultTransactions: Transaction[] = [
   },
 ];
 
+const safeParse = <T,>(key: string, fallback: T): T => {
+  try {
+    const saved = localStorage.getItem(key);
+    return saved ? (JSON.parse(saved) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [currentRoute, setCurrentRouteState] = useState<string>(() => {
-    const hash = window.location.hash.replace('#', '').replace('/', '');
-    return hash || 'home';
-  });
+  const [currentRoute, setCurrentRouteState] = useState<string>(resolveRouteFromLocation);
 
   const [language, setLanguageState] = useState<Language>(() => {
     return (localStorage.getItem('zaynoor_lang') as Language) || 'en';
@@ -132,59 +168,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return (localStorage.getItem('zaynoor_theme') as Theme) || 'dark';
   });
 
-  const [user, setUser] = useState<User>(() => {
-    const saved = localStorage.getItem('zaynoor_user');
-    return saved ? JSON.parse(saved) : defaultUser;
-  });
-
-  const [adSettings, setAdSettings] = useState<AdSettings>(() => {
-    const saved = localStorage.getItem('zaynoor_ads');
-    return saved ? JSON.parse(saved) : defaultAdSettings;
-  });
-
-  const [cookieConsent, setCookieConsentState] = useState<boolean | null>(() => {
-    const saved = localStorage.getItem('zaynoor_cookie_consent');
-    return saved ? JSON.parse(saved) : null;
-  });
+  const [user, setUser] = useState<User>(() => safeParse('zaynoor_user', defaultUser));
+  const [adSettings, setAdSettings] = useState<AdSettings>(() => safeParse('zaynoor_ads', defaultAdSettings));
+  const [cookieConsent, setCookieConsentState] = useState<boolean | null>(() =>
+    safeParse('zaynoor_cookie_consent', null)
+  );
 
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [activeProjectCode, setActiveProjectCode] = useState<string>('');
+  const [pendingPrompt, setPendingPrompt] = useState<string>('');
   const [isOrderModalOpen, setIsOrderModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
 
-  // Wallet and Financial state
   const [currency, setCurrencyState] = useState<'USD' | 'PKR'>(() => {
     return (localStorage.getItem('zaynoor_currency') as 'USD' | 'PKR') || 'USD';
   });
 
-  const [wallet, setWallet] = useState<WalletData>(() => {
-    const saved = localStorage.getItem('zaynoor_wallet');
-    return saved ? JSON.parse(saved) : defaultWallet;
-  });
-
-  const [transactions, setTransactions] = useState<Transaction[]>(() => {
-    const saved = localStorage.getItem('zaynoor_transactions');
-    return saved ? JSON.parse(saved) : defaultTransactions;
-  });
+  const [wallet, setWallet] = useState<WalletData>(() => safeParse('zaynoor_wallet', defaultWallet));
+  const [transactions, setTransactions] = useState<Transaction[]>(() =>
+    safeParse('zaynoor_transactions', defaultTransactions)
+  );
 
   const [lastBonusClaimDate, setLastBonusClaimDate] = useState<string>(() => {
     return localStorage.getItem('zaynoor_last_bonus') || '';
   });
 
-  // Sync route with URL hash
+  // Sync route with History API pathname (clean SEO URLs) + popstate/hashchange fallback
   const setCurrentRoute = (route: string) => {
     setCurrentRouteState(route);
-    window.location.hash = route === 'home' ? '' : `#${route}`;
+    const routeObj = ALL_ROUTES.find((r) => r.id === route);
+    const targetPath = route === 'home' ? '/' : routeObj?.path || `/${route}`;
+
+    try {
+      if (window.location.pathname !== targetPath || window.location.hash) {
+        window.history.pushState({ route }, '', targetPath);
+      }
+    } catch {
+      window.location.hash = route === 'home' ? '' : `#${route}`;
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   useEffect(() => {
-    const handleHashChange = () => {
-      const hash = window.location.hash.replace('#', '').replace('/', '');
-      setCurrentRouteState(hash || 'home');
+    const handleRouteSync = () => {
+      setCurrentRouteState(resolveRouteFromLocation());
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('popstate', handleRouteSync);
+    window.addEventListener('hashchange', handleRouteSync);
+    return () => {
+      window.removeEventListener('popstate', handleRouteSync);
+      window.removeEventListener('hashchange', handleRouteSync);
+    };
+  }, []);
+
+  // Global Cmd+K / Ctrl+K shortcut for CommandPalette
+  useEffect(() => {
+    const handleGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleGlobalKey);
+    return () => window.removeEventListener('keydown', handleGlobalKey);
   }, []);
 
   useEffect(() => {
@@ -204,7 +250,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('zaynoor_theme', theme);
   }, [theme]);
 
-  // Save wallet and transactions
   useEffect(() => {
     localStorage.setItem('zaynoor_wallet', JSON.stringify(wallet));
   }, [wallet]);
@@ -212,6 +257,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localStorage.setItem('zaynoor_transactions', JSON.stringify(transactions));
   }, [transactions]);
+
+  useEffect(() => {
+    localStorage.setItem('zaynoor_user', JSON.stringify(user));
+  }, [user]);
+
+  const syncWalletFromServer = async () => {
+    try {
+      const res = await fetch('/api/admin/wallet/transactions');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.transactions)) {
+        const serverTxns: Transaction[] = data.transactions.map((t: any) => ({
+          id: t.id,
+          type: t.type,
+          amount: Number(t.amount) || 0,
+          status: t.status,
+          method: t.method,
+          date: t.date || (t.createdAt ? t.createdAt.slice(0, 16).replace('T', ' ') : ''),
+          reference: t.reference || t.id,
+          accountDetails: t.accountDetails,
+          fee: t.fee,
+        }));
+        setTransactions((prev) => {
+          const serverIds = new Set(serverTxns.map((s) => s.id));
+          const localOnly = prev.filter((p) => !serverIds.has(p.id));
+          return [...serverTxns, ...localOnly];
+        });
+      }
+    } catch {
+      // Offline / static fallback silently ignored
+    }
+  };
+
+  useEffect(() => {
+    syncWalletFromServer();
+  }, []);
 
   const setCurrency = (c: 'USD' | 'PKR') => {
     setCurrencyState(c);
@@ -228,10 +309,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const useCredits = (amount: number): boolean => {
     if (user.credits < amount) return false;
-    const updated = { ...user, credits: Math.max(0, user.credits - amount) };
-    setUser(updated);
-    localStorage.setItem('zaynoor_user', JSON.stringify(updated));
+    setUser((prev) => ({ ...prev, credits: Math.max(0, prev.credits - amount) }));
     return true;
+  };
+
+  const activatePlan = (tier: 'Free' | 'Pro' | 'Enterprise', bonusCredits: number) => {
+    setUser((prev) => ({
+      ...prev,
+      tier,
+      credits: prev.credits + bonusCredits,
+      maxCredits: Math.max(prev.maxCredits, tier === 'Enterprise' ? 100000 : tier === 'Pro' ? 25000 : 1000),
+    }));
   };
 
   const updateAdSettings = (newSettings: Partial<AdSettings>) => {
@@ -245,7 +333,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('zaynoor_cookie_consent', JSON.stringify(consent));
   };
 
-  // Deposit funds (Top-up wallet & adds credits)
   const addDeposit = (amount: number, method: string, reference: string) => {
     const newTxn: Transaction = {
       id: `TXN-${Math.floor(1000 + Math.random() * 9000)}`,
@@ -264,7 +351,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       availableBalance: prev.availableBalance + amount,
     }));
 
-    // Bonus credits reward on deposit
     const bonusCredits = Math.round(amount * 100);
     setUser((prev) => ({
       ...prev,
@@ -272,22 +358,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   };
 
-  // Request withdrawal
-  const requestWithdrawal = (amount: number, method: string, accountDetails: string): { success: boolean; message: string } => {
+  const requestWithdrawal = (
+    amount: number,
+    method: string,
+    accountDetails: string
+  ): { success: boolean; message: string } => {
     const minWithdrawal = currency === 'PKR' ? 1500 : 10;
     const amountInUSD = currency === 'PKR' ? amount / 280 : amount;
-
-    if (wallet.availableBalance < amountInUSD) {
-      return {
-        success: false,
-        message: language === 'ur' ? 'ناکافی بیلنس! مطلوبہ رقم آپ کے والٹ بیلنس سے زیادہ ہے۔' : 'Insufficient balance! Requested amount exceeds available funds.',
-      };
-    }
 
     if (amount < minWithdrawal) {
       return {
         success: false,
-        message: language === 'ur' ? `کم از کم رقم ${currency === 'PKR' ? '1,500 روپے' : '$10'} ہے۔` : `Minimum withdrawal is ${currency === 'PKR' ? 'PKR 1,500' : '$10'}.`,
+        message:
+          language === 'ur'
+            ? `کم از کم رقم ${currency === 'PKR' ? '1,500 روپے' : '$10'} ہے۔`
+            : `Minimum withdrawal is ${currency === 'PKR' ? 'PKR 1,500' : '$10'}.`,
+      };
+    }
+
+    if (wallet.availableBalance < amountInUSD) {
+      return {
+        success: false,
+        message:
+          language === 'ur'
+            ? 'ناکافی بیلنس! مطلوبہ رقم آپ کے والٹ بیلنس سے زیادہ ہے۔'
+            : 'Insufficient balance! Requested amount exceeds available funds.',
       };
     }
 
@@ -311,22 +406,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return {
       success: true,
-      message: language === 'ur' ? 'آپ کی رقم نکلوانے کی درخواست موصول ہو گئی ہے۔ 2 سے 24 گھنٹوں میں پروسیس ہو جائے گی۔' : 'Withdrawal request submitted successfully! Processing in 2 to 24 hours.',
+      message:
+        language === 'ur'
+          ? 'آپ کی رقم نکلوانے کی درخواست موصول ہو گئی ہے۔ 2 سے 24 گھنٹوں میں پروسیس ہو جائے گی۔'
+          : 'Withdrawal request submitted successfully! Processing in 2 to 24 hours.',
     };
   };
 
-  // Claim Daily Free Earning Bonus (Without Investment)
   const claimDailyBonus = (): { success: boolean; amount: number; message: string } => {
     const today = new Date().toISOString().split('T')[0];
     if (lastBonusClaimDate === today) {
       return {
         success: false,
         amount: 0,
-        message: language === 'ur' ? 'آپ نے آج کا مفت بونس پہلے ہی کلیم کر لیا ہے۔ کل دوبارہ آئیں!' : 'You already claimed today\'s bonus. Come back tomorrow!',
+        message:
+          language === 'ur'
+            ? 'آپ نے آج کا مفت بونس پہلے ہی کلیم کر لیا ہے۔ کل دوبارہ آئیں!'
+            : "You already claimed today's bonus. Come back tomorrow!",
       };
     }
 
-    const bonusAmount = 2.50; // $2.50 daily without investment
+    const bonusAmount = 2.50;
     const newTxn: Transaction = {
       id: `TXN-${Math.floor(1000 + Math.random() * 9000)}`,
       type: 'task_reward',
@@ -356,43 +456,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return {
       success: true,
       amount: bonusAmount,
-      message: language === 'ur' ? 'مبارک ہو! آپ کے والٹ میں مفت $2.50 اور 200 کریڈٹس جمع ہو گئے ہیں۔' : 'Congratulations! $2.50 and 200 free credits added to your wallet.',
+      message:
+        language === 'ur'
+          ? 'مبارک ہو! آپ کے والٹ میں مفت $2.50 اور 200 کریڈٹس جمع ہو گئے ہیں۔'
+          : 'Congratulations! $2.50 and 200 free credits added to your wallet.',
     };
   };
 
   const approveTransaction = (id: string) => {
+    const target = transactions.find((t) => t.id === id && t.status === 'pending');
+    if (target && target.type === 'withdrawal') {
+      setWallet((w) => ({
+        ...w,
+        pendingBalance: Math.max(0, w.pendingBalance - target.amount),
+      }));
+    }
     setTransactions((prev) =>
-      prev.map((t) => {
-        if (t.id === id && t.status === 'pending') {
-          if (t.type === 'withdrawal') {
-            setWallet((w) => ({
-              ...w,
-              pendingBalance: Math.max(0, w.pendingBalance - t.amount),
-            }));
-          }
-          return { ...t, status: 'completed' };
-        }
-        return t;
-      })
+      prev.map((t) => (t.id === id && t.status === 'pending' ? { ...t, status: 'completed' } : t))
     );
+    fetch(`/api/admin/wallet/transactions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'completed' }),
+    }).catch(() => {});
   };
 
   const rejectTransaction = (id: string) => {
+    const target = transactions.find((t) => t.id === id && t.status === 'pending');
+    if (target && target.type === 'withdrawal') {
+      setWallet((w) => ({
+        ...w,
+        availableBalance: w.availableBalance + target.amount,
+        pendingBalance: Math.max(0, w.pendingBalance - target.amount),
+      }));
+    }
     setTransactions((prev) =>
-      prev.map((t) => {
-        if (t.id === id && t.status === 'pending') {
-          if (t.type === 'withdrawal') {
-            setWallet((w) => ({
-              ...w,
-              availableBalance: w.availableBalance + t.amount,
-              pendingBalance: Math.max(0, w.pendingBalance - t.amount),
-            }));
-          }
-          return { ...t, status: 'rejected' };
-        }
-        return t;
-      })
+      prev.map((t) => (t.id === id && t.status === 'pending' ? { ...t, status: 'rejected' } : t))
     );
+    fetch(`/api/admin/wallet/transactions/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'rejected' }),
+    }).catch(() => {});
   };
 
   return (
@@ -406,6 +511,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleTheme,
         user,
         useCredits,
+        activatePlan,
         adSettings,
         updateAdSettings,
         cookieConsent,
@@ -414,6 +520,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsCommandPaletteOpen,
         activeProjectCode,
         setActiveProjectCode,
+        pendingPrompt,
+        setPendingPrompt,
         isOrderModalOpen,
         setIsOrderModalOpen,
         isFeedbackModalOpen,
@@ -427,6 +535,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrency,
         approveTransaction,
         rejectTransaction,
+        syncWalletFromServer,
       }}
     >
       {children}

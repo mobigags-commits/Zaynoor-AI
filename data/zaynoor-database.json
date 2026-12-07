@@ -1,6 +1,6 @@
 {
   "version": "2.4.0",
-  "lastUpdated": "2026-11-07T22:16:46.530Z",
+  "lastUpdated": "2026-12-07T21:29:31.334Z",
   "users": [
     {
       "id": "usr_admin_1",
@@ -172,6 +172,70 @@
       "details": "Rating: 5★ [Feature Request]",
       "level": "info",
       "timestamp": "2026-11-07T22:16:46.530Z"
+    },
+    {
+      "id": "LOG-971261",
+      "action": "CONTACT_SUBMITTED",
+      "actor": "audit@zaynoor.ai",
+      "details": "New inquiry: \"Verify\"",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.261Z"
+    },
+    {
+      "id": "LOG-971265",
+      "action": "CONTACT_DELETED",
+      "actor": "admin",
+      "details": "Deleted ticket ID TCK-347511",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.265Z"
+    },
+    {
+      "id": "LOG-971271",
+      "action": "ORDER_CREATED",
+      "actor": "audit@zaynoor.ai",
+      "details": "Project request: AI Website ($500)",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.271Z"
+    },
+    {
+      "id": "LOG-971274",
+      "action": "ORDER_DELETED",
+      "actor": "admin",
+      "details": "Deleted order ID ORD-1807",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.274Z"
+    },
+    {
+      "id": "LOG-971278",
+      "action": "FEEDBACK_SUBMITTED",
+      "actor": "audit@zaynoor.ai",
+      "details": "Rating: 5★ [Feature Request]",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.278Z"
+    },
+    {
+      "id": "LOG-971280",
+      "action": "FEEDBACK_DELETED",
+      "actor": "admin",
+      "details": "Deleted feedback record FB-291",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.280Z"
+    },
+    {
+      "id": "LOG-971309",
+      "action": "CASHOUT_REQUESTED",
+      "actor": "user@zaynoor.ai",
+      "details": "EASYPAISA amount: $15.00 (Ref: WTH-1283)",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.309Z"
+    },
+    {
+      "id": "LOG-971334",
+      "action": "TRANSACTION_DELETED",
+      "actor": "admin",
+      "details": "Deleted transaction record TXN-WTH-8934",
+      "level": "info",
+      "timestamp": "2026-12-07T21:29:31.334Z"
     }
   ]
 }

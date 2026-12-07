@@ -25,16 +25,18 @@ import {
 } from 'lucide-react';
 
 export const HomePage: React.FC = () => {
-  const { setCurrentRoute, language, useCredits } = useApp();
+  const { setCurrentRoute, language, useCredits, setPendingPrompt } = useApp();
   const [heroPrompt, setHeroPrompt] = useState('');
   const [selectedAction, setSelectedAction] = useState<'chat' | 'website' | 'video' | 'android'>('chat');
 
   const handleHeroSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!heroPrompt.trim()) {
+    const trimmed = heroPrompt.trim();
+    if (!trimmed) {
       setCurrentRoute('chat');
       return;
     }
+    setPendingPrompt(trimmed);
     useCredits(10);
     if (selectedAction === 'website') {
       setCurrentRoute('website-builder');
@@ -209,7 +211,7 @@ export const HomePage: React.FC = () => {
           <p className="text-xs uppercase tracking-wider text-rose-200/70 font-semibold mb-4">
             {language === 'ur' ? '⚡ مقبول ترین ٹولز تک فوری رسائی' : '⚡ Popular Direct Launchpads'}
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-3">
             {quickShortcuts.map((sc) => {
               const Icon = sc.icon;
               return (

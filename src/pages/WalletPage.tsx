@@ -103,9 +103,10 @@ export const WalletPage: React.FC = () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        amount: amountInUSD,
+        amount: Number(amountInUSD.toFixed(2)),
         method: depositMethod.toUpperCase(),
         senderAccount: `${depositSenderName} (${depositSenderPhone})`,
+        senderName: depositSenderName,
         transactionId: depositTID,
         notes: depositNotes,
       }),
@@ -135,7 +136,27 @@ export const WalletPage: React.FC = () => {
   // Handle Withdrawal Submission
   const handleWithdrawSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!withdrawAccount.trim() || !withdrawTitle.trim() || withdrawAmount <= 0) return;
+    if (!withdrawAccount.trim() || !withdrawTitle.trim() || withdrawAmount <= 0) {
+      setWithdrawFeedback({
+        success: false,
+        message:
+          language === 'ur'
+            ? 'برائے مہربانی اکاؤنٹ نمبر، اکاؤنٹ کا نام اور درست رقم درج کریں۔'
+            : 'Please provide valid account details, holder name, and withdrawal amount.',
+      });
+      return;
+    }
+
+    if (withdrawSecurityPin.trim().length < 4) {
+      setWithdrawFeedback({
+        success: false,
+        message:
+          language === 'ur'
+            ? 'برائے مہربانی کم از کم 4 ہندسوں کا درست سیکیورٹی پن درج کریں۔'
+            : 'Please enter a valid 4-digit security PIN before submitting.',
+      });
+      return;
+    }
 
     const res = requestWithdrawal(
       withdrawAmount,
@@ -143,25 +164,32 @@ export const WalletPage: React.FC = () => {
       `${withdrawAccount} (${withdrawTitle})${withdrawCNIC ? ` • CNIC: ${withdrawCNIC}` : ''}`
     );
 
-    // Sync to backend queue
+    setWithdrawFeedback(res);
+    if (!res.success) {
+      setTimeout(() => setWithdrawFeedback(null), 6000);
+      return;
+    }
+
+    const amountInUSD = currency === 'PKR' ? withdrawAmount / exchangeRate : withdrawAmount;
+
+    // Sync to backend queue only after client validation passes
     fetch('/api/wallet/withdraw', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        amount: withdrawAmount,
+        amount: Number(amountInUSD.toFixed(2)),
         method: withdrawMethod.toUpperCase(),
         recipientAccount: `${withdrawAccount} (${withdrawTitle})`,
+        accountDetails: `${withdrawAccount} (${withdrawTitle})${withdrawCNIC ? ` • CNIC: ${withdrawCNIC}` : ''}`,
         cnic: withdrawCNIC,
-        pin: withdrawSecurityPin,
+        userName: user.name,
+        userEmail: user.email,
       }),
     }).catch(() => {});
 
-    setWithdrawFeedback(res);
-    if (res.success) {
-      setWithdrawAccount('');
-      setWithdrawTitle('');
-      setWithdrawCNIC('');
-    }
+    setWithdrawAccount('');
+    setWithdrawTitle('');
+    setWithdrawCNIC('');
     setTimeout(() => setWithdrawFeedback(null), 6000);
   };
 
@@ -965,6 +993,7 @@ export const WalletPage: React.FC = () => {
                       a.href = url;
                       a.download = `zaynoor-deposit-${latestDepositReceipt.id}.txt`;
                       a.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
                     }}
                     className="text-xs text-slate-300 hover:text-white flex items-center gap-1"
                   >

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
@@ -22,6 +22,7 @@ import {
 
 export const UserDashboardPage: React.FC = () => {
   const { user, wallet, currency, setCurrentRoute, language, claimDailyBonus } = useApp();
+  const [bonusNotice, setBonusNotice] = useState<{ success: boolean; message: string } | null>(null);
 
   const userProjects = [
     {
@@ -159,13 +160,30 @@ export const UserDashboardPage: React.FC = () => {
               {language === 'ur' ? 'روزانہ مفت کلیم' : 'Daily $2.50 Reward'}
             </span>
             <button
-              onClick={() => claimDailyBonus()}
+              onClick={() => {
+                const res = claimDailyBonus();
+                setBonusNotice({ success: res.success, message: res.message });
+                setTimeout(() => setBonusNotice(null), 5000);
+              }}
               className="mt-1 w-full py-2 rounded-xl bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white font-bold text-xs transition-all shadow-md"
             >
               {language === 'ur' ? 'کلیم کریں ($2.50)' : 'Claim Daily Bonus'}
             </button>
           </div>
         </div>
+
+        {bonusNotice && (
+          <div
+            className={`p-3.5 rounded-2xl border text-xs font-semibold flex items-center gap-2 ${
+              bonusNotice.success
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                : 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{bonusNotice.message}</span>
+          </div>
+        )}
 
         {/* Recent Generated Projects Table */}
         <div className="space-y-4">

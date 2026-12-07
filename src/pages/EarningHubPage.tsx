@@ -80,10 +80,9 @@ export const EarningHubPage: React.FC = () => {
     setTimeout(() => setCopiedRef(false), 2000);
   };
 
-  const handleWhatsAppShare = () => {
-    const text = `Join Zaynoor AI - The premier AI platform for websites, Android apps & 20-min videos. Earn real daily cash with 0 investment! Register free: ${referralLink}`;
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
-  };
+  const whatsappShareUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(
+    `Join Zaynoor AI - The premier AI platform for websites, Android apps & 20-min videos. Earn real daily cash with 0 investment! Register free: ${referralLink}`
+  )}`;
 
   const handleClaimBonus = () => {
     const res = claimDailyBonus();
@@ -91,15 +90,37 @@ export const EarningHubPage: React.FC = () => {
     setTimeout(() => setBonusFeedback(null), 5000);
   };
 
-  const handleCollectAdYield = () => {
+  const handleCollectAdYield = async () => {
+    const refId = `ADS-YLD-${Date.now().toString().slice(-6)}`;
     addDeposit(estimatedAdRevenue, 'GOOGLE ADSENSE YIELD', `ca-pub-7550936944889241 (${estimatedViews} views)`);
+    fetch('/api/wallet/deposit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: Number(estimatedAdRevenue.toFixed(2)),
+        method: 'GOOGLE ADSENSE YIELD',
+        transactionId: refId,
+        senderName: user.name,
+      }),
+    }).catch(() => {});
     setAdCollectFeedback(`Successfully collected ${formatMoney(estimatedAdRevenue)} AdSense revenue into your wallet!`);
     setTimeout(() => setAdCollectFeedback(null), 4000);
   };
 
-  const handleTaskSubmit = (e: React.FormEvent) => {
+  const handleTaskSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const refId = `TSK-${Date.now().toString().slice(-6)}`;
     addDeposit(1.00, 'MICRO-TASK REWARD', 'AI Model Evaluation & Quality Feedback');
+    fetch('/api/wallet/deposit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: 1.00,
+        method: 'MICRO-TASK REWARD',
+        transactionId: refId,
+        senderName: user.name,
+      }),
+    }).catch(() => {});
     setTaskCompleted(true);
     setTimeout(() => setTaskCompleted(false), 5000);
   };
@@ -128,8 +149,9 @@ Payment Receiving Instructions:
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Invoice-${clientName.replace(/\s+/g, '-')}.txt`;
+    a.download = `Invoice-${clientName.replace(/[^a-zA-Z0-9_-]+/g, '-')}.txt`;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     setInvoiceGenerated(true);
     setTimeout(() => setInvoiceGenerated(false), 4000);
   };
@@ -282,13 +304,15 @@ Payment Receiving Instructions:
                     {copiedRef ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
                     <span>{copiedRef ? 'Copied!' : 'Copy'}</span>
                   </button>
-                  <button
-                    onClick={handleWhatsAppShare}
+                  <a
+                    href={whatsappShareUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-950/50 shrink-0 cursor-pointer"
                   >
                     <Phone className="w-4 h-4" />
                     <span>WhatsApp Share</span>
-                  </button>
+                  </a>
                 </div>
               </div>
             </div>

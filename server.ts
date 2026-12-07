@@ -1,4 +1,4 @@
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -10,11 +10,35 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const escapeHtml = (str: unknown): string =>
+  String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const escapeKotlinString = (str: unknown): string =>
+  String(str ?? '')
+    .replace(/\\/g, '\\\\')
+    .replace(/"/g, '\\"')
+    .replace(/\$/g, '\\$')
+    .replace(/[\r\n]+/g, ' ')
+    .trim();
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '20mb' }));
 app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+
+// Malformed JSON payload guard
+app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    return res.status(400).json({ error: 'Invalid JSON request body' });
+  }
+  next(err);
+});
 
 // Enterprise Security Headers Middleware
 app.use((_req: Request, res: Response, next) => {
@@ -237,13 +261,17 @@ app.post('/api/generate-tool', async (req: Request, res: Response) => {
 // 4. AI Website Builder endpoint
 app.post('/api/website-builder/generate', async (req: Request, res: Response) => {
   const { prompt, framework = 'html-tailwind', theme = 'luxury-dark' } = req.body;
+  const safePromptTitle = escapeHtml(prompt ? String(prompt).slice(0, 30) : 'Generated Website');
+  const safePromptText = escapeHtml(
+    prompt || 'Empowering your brand with intelligent automated experiences designed for maximum engagement and scalability.'
+  );
 
   const defaultHtml = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${prompt ? prompt.slice(0, 30) : 'Generated Website'} | Zaynoor AI</title>
+  <title>${safePromptTitle} | Zaynoor AI</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;600;700;800&display=swap" rel="stylesheet">
   <style>
@@ -280,7 +308,7 @@ app.post('/api/website-builder/generate', async (req: Request, res: Response) =>
         Next-Generation Digital <span class="bg-gradient-to-r from-rose-400 via-red-500 to-amber-300 bg-clip-text text-transparent">Excellence</span>
       </h1>
       <p class="text-lg md:text-xl text-slate-300 mb-10 max-w-2xl mx-auto leading-relaxed">
-        ${prompt || 'Empowering your brand with intelligent automated experiences designed for maximum engagement and scalability.'}
+        ${safePromptText}
       </p>
       <div class="flex flex-col sm:flex-row gap-4 justify-center items-center">
         <button class="w-full sm:w-auto px-8 py-3.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-semibold text-base shadow-xl shadow-rose-600/30 transition-all transform hover:-translate-y-0.5">
@@ -351,7 +379,15 @@ app.post('/api/website-builder/generate', async (req: Request, res: Response) =>
 app.post('/api/android-builder/generate', (req: Request, res: Response) => {
   const { appName = 'ZaynoorApp', packageName = 'ai.zaynoor.app', description } = req.body;
 
-  const mainActivity = `package ${packageName}
+  const safeClassName = String(appName).replace(/[^a-zA-Z0-9]/g, '') || 'ZaynoorApp';
+  const safeAppLabel = escapeKotlinString(appName) || 'ZaynoorApp';
+  const safeXmlLabel = escapeHtml(appName || 'ZaynoorApp');
+  const safePackageName = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(String(packageName).trim())
+    ? String(packageName).trim()
+    : 'ai.zaynoor.app';
+  const safeDescription = escapeKotlinString(description || 'Powered by Zaynoor AI Android Generator');
+
+  const mainActivity = `package ${safePackageName}
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -368,13 +404,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ${packageName}.ui.theme.${appName}Theme
+import ${safePackageName}.ui.theme.${safeClassName}Theme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            ${appName}Theme {
+            ${safeClassName}Theme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = Color(0xFF0F172A)
@@ -411,14 +447,14 @@ fun AppDashboard() {
             }
             Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "${appName}",
+                text = "${safeAppLabel}",
                 fontSize = 28.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "${description || 'Powered by Zaynoor AI Android Generator'}",
+                text = "${safeDescription}",
                 fontSize = 14.sp,
                 color = Color(0xFF94A3B8)
             )
@@ -466,11 +502,11 @@ fun AppDashboard() {
 }
 
 android {
-    namespace = "${packageName}"
+    namespace = "${safePackageName}"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "${packageName}"
+        applicationId = "${safePackageName}"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
@@ -501,10 +537,10 @@ dependencies {
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="${appName}"
+        android:label="${safeXmlLabel}"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.${appName}">
+        android:theme="@style/Theme.${safeClassName}">
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -517,8 +553,8 @@ dependencies {
 </manifest>`;
 
   res.json({
-    appName,
-    packageName,
+    appName: safeXmlLabel,
+    packageName: safePackageName,
     files: {
       'app/src/main/java/MainActivity.kt': mainActivity,
       'app/build.gradle.kts': buildGradle,
@@ -1021,6 +1057,12 @@ app.get('/api/admin/feedback', (_req: Request, res: Response) => {
   res.json({ feedback: db.getFeedback() });
 });
 
+app.delete('/api/admin/feedback/:id', (req: Request, res: Response) => {
+  const success = db.deleteFeedback(req.params.id);
+  if (!success) return res.status(404).json({ error: 'Feedback not found' });
+  res.json({ success: true, message: 'Feedback record removed.' });
+});
+
 // ================= AUDIT LOGS & AI CONNECTION TEST =================
 app.get('/api/admin/logs', (_req: Request, res: Response) => {
   res.json({ logs: db.getAuditLogs() });
@@ -1104,13 +1146,10 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
     '/website-builder', '/app-builder', '/preview-workspace', '/code-editor',
     '/deployment-center', '/research-assistant', '/web-search', '/math-assistant',
     '/data-studio', '/spreadsheet-assistant', '/presentation-maker', '/prompt-library',
-    '/custom-agents', '/knowledge-base', '/projects', '/chat-history', '/favorites',
-    '/saved-files', '/profile', '/settings', '/notifications', '/usage-credits',
-    '/pricing', '/subscription', '/help', '/contact', '/faq', '/about',
-    '/privacy', '/terms', '/cookie-policy', '/safety-policy', '/disclaimer', '/blog',
-    '/wallet', '/earning-hub', '/vercel-deploy', '/seo-audit',
-    '/admin', '/admin/users', '/admin/providers', '/admin/ads', '/admin/seo',
-    '/admin/analytics', '/admin/payouts'
+    '/custom-agents', '/knowledge-base', '/pricing', '/subscription', '/help',
+    '/contact', '/faq', '/about', '/privacy', '/terms', '/cookie-policy',
+    '/safety-policy', '/disclaimer', '/blog', '/wallet', '/earning-hub',
+    '/vercel-deploy', '/seo-audit'
   ];
 
   const today = new Date().toISOString().split('T')[0];
@@ -1123,7 +1162,7 @@ ${routes
     <loc>${baseUrl}${r}</loc>
     <lastmod>${today}</lastmod>
     <changefreq>${r === '' ? 'daily' : 'weekly'}</changefreq>
-    <priority>${r === '' ? '1.0' : r.startsWith('/admin') ? '0.3' : '0.8'}</priority>
+    <priority>${r === '' ? '1.0' : '0.8'}</priority>
   </url>`
   )
   .join('\n')}
@@ -1146,6 +1185,7 @@ app.get('/robots.txt', (req: Request, res: Response) => {
 Allow: /
 Disallow: /admin
 Disallow: /api/
+Disallow: /settings
 
 Sitemap: ${baseUrl}/sitemap.xml
 `;

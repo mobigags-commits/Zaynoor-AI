@@ -22,7 +22,7 @@ export const Sidebar: React.FC = () => {
 
   return (
     <aside
-      className={`relative z-30 transition-all duration-300 border-r border-slate-800/80 bg-slate-950/95 flex flex-col shrink-0 ${
+      className={`hidden md:flex relative z-30 transition-all duration-300 border-r border-slate-800/80 bg-slate-950/95 flex-col shrink-0 ${
         collapsed ? 'w-16' : 'w-72'
       }`}
     >

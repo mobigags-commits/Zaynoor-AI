@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import {
@@ -13,6 +13,7 @@ import {
   Search,
   ExternalLink,
   CheckCircle2,
+  RefreshCw,
 } from 'lucide-react';
 
 export const AdminPayoutsPage: React.FC = () => {
@@ -20,11 +21,25 @@ export const AdminPayoutsPage: React.FC = () => {
     transactions,
     approveTransaction,
     rejectTransaction,
+    syncWalletFromServer,
     language,
     currency,
   } = useApp();
 
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  useEffect(() => {
+    syncWalletFromServer();
+  }, []);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    await syncWalletFromServer();
+    setSyncing(false);
+    setFeedback('Synchronized payout queue with persistent server database.');
+    setTimeout(() => setFeedback(null), 3000);
+  };
 
   const pendingWithdrawals = transactions.filter(
     (t) => t.type === 'withdrawal' && t.status === 'pending'
@@ -68,9 +83,19 @@ export const AdminPayoutsPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="px-4 py-2 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold flex items-center gap-2">
-            <Clock className="w-4 h-4" />
-            <span>{pendingWithdrawals.length} Pending Payouts</span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleSync}
+              disabled={syncing}
+              className="px-3.5 py-2 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-emerald-400 ${syncing ? 'animate-spin' : ''}`} />
+              <span>Sync Ledger</span>
+            </button>
+            <div className="px-4 py-2 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-bold flex items-center gap-2">
+              <Clock className="w-4 h-4" />
+              <span>{pendingWithdrawals.length} Pending Payouts ({currency})</span>
+            </div>
           </div>
         </div>
 

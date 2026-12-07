@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 
 export const LongVideoStudioPage: React.FC = () => {
-  const { language, useCredits } = useApp();
+  const { language, useCredits, pendingPrompt, setPendingPrompt } = useApp();
   const [topic, setTopic] = useState('The Rise of Autonomous AI Systems & Future Cities');
   const [durationMinutes, setDurationMinutes] = useState<number>(3);
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9');
@@ -33,6 +33,13 @@ export const LongVideoStudioPage: React.FC = () => {
   const [activeJob, setActiveJob] = useState<VideoJob | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeSceneIndex, setActiveSceneIndex] = useState(0);
+
+  useEffect(() => {
+    if (pendingPrompt && pendingPrompt.trim()) {
+      setTopic(pendingPrompt.trim());
+      setPendingPrompt('');
+    }
+  }, [pendingPrompt, setPendingPrompt]);
 
   // Poll video job status if processing
   useEffect(() => {

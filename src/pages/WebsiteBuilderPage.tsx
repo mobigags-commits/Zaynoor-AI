@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 
 export const WebsiteBuilderPage: React.FC = () => {
-  const { language, setCurrentRoute, setActiveProjectCode, useCredits } = useApp();
+  const { language, setCurrentRoute, setActiveProjectCode, useCredits, pendingPrompt, setPendingPrompt } = useApp();
   const [prompt, setPrompt] = useState('A luxury real estate landing page with crimson accent lighting, property listings grid, and booking form');
   const [framework, setFramework] = useState('html-tailwind');
   const [theme, setTheme] = useState('luxury-dark');
@@ -26,6 +26,13 @@ export const WebsiteBuilderPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'preview' | 'code'>('preview');
   const [copied, setCopied] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<'desktop' | 'tablet' | 'mobile'>('desktop');
+
+  useEffect(() => {
+    if (pendingPrompt && pendingPrompt.trim()) {
+      setPrompt(pendingPrompt.trim());
+      setPendingPrompt('');
+    }
+  }, [pendingPrompt, setPendingPrompt]);
 
   const [generatedHtml, setGeneratedHtml] = useState<string>(`<!DOCTYPE html>
 <html lang="en">
@@ -136,6 +143,7 @@ export const WebsiteBuilderPage: React.FC = () => {
     a.href = url;
     a.download = 'zaynoor-website.html';
     a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleDeployToVercel = () => {
