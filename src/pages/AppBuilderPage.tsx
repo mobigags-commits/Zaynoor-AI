@@ -15,9 +15,10 @@ import {
   RefreshCw,
   ExternalLink,
 } from 'lucide-react';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 
 export const AppBuilderPage: React.FC = () => {
-  const { language, useCredits, pendingPrompt, setPendingPrompt } = useApp();
+  const { language, useCredits, pendingPrompt, setPendingPrompt, isPro, openUpgradeModal } = useApp();
   const [appName, setAppName] = useState('ZaynoorFlow');
   const [packageName, setPackageName] = useState('ai.zaynoor.flow');
   const [description, setDescription] = useState('An intelligent productivity and task tracker with Material 3 and Jetpack Compose');
@@ -231,6 +232,10 @@ dependencies {
   };
 
   const handleDownloadZip = () => {
+    if (!isPro) {
+      openUpgradeModal('Full Android Studio Gradle Bundle Export');
+      return;
+    }
     // Generate text bundle of all files
     const bundleText = Object.entries(files)
       .map(([fname, content]) => `// ===================== ${fname} =====================\n${content}\n\n`)
@@ -250,6 +255,16 @@ dependencies {
         title={language === 'ur' ? 'اینڈرائیڈ ایپ بلڈر (جیٹ پیک کمپوز) — زینور اے آئی' : 'Android App Builder (Jetpack Compose) — Zaynoor AI'}
         description="Generate native Android Kotlin code with Jetpack Compose, Material 3, AndroidManifest, Gradle configuration, and clean architecture."
       />
+
+      <div className="px-6 pt-4">
+        <PlanTierBanner
+          freeSummaryEn="Kotlin & Jetpack Compose Generation + Live Preview + Single-File Copy"
+          freeSummaryUr="کوٹلن/کمپوز کوڈ جنریشن، لائیو پریویو اور فائل کاپی مکمل مفت"
+          proSummaryEn="Full Android Studio Gradle Bundle Export & Production App Packaging"
+          proSummaryUr="مکمل اینڈرائیڈ اسٹوڈیو گریڈل بنڈل ڈاؤنلوڈ اور پروڈکشن پیکجنگ"
+          featureLabel="Full Android Studio Gradle Bundle Export"
+        />
+      </div>
 
       {/* Top Banner */}
       <div className="px-6 py-4 border-b border-slate-800 bg-slate-900/60 flex flex-wrap items-center justify-between gap-4">

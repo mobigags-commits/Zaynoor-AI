@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 import {
   TrendingUp,
   Search,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 
 export const SEOAuditPage: React.FC = () => {
-  const { language } = useApp();
+  const { language, isPro, openUpgradeModal } = useApp();
   const [targetUrl, setTargetUrl] = useState('https://zaynoor.ai');
   const [contentToAudit, setContentToAudit] = useState(
     'Zaynoor AI is an autonomous creative and engineering platform allowing users to generate responsive websites, native Android applications in Jetpack Compose, and 20-minute long cinematic videos.'
@@ -78,6 +79,14 @@ export const SEOAuditPage: React.FC = () => {
           </div>
         </div>
 
+        <PlanTierBanner
+          freeSummaryEn="Technical On-Page SEO Audit + XML Sitemap & Robots Inspection"
+          freeSummaryUr="ٹیکنیکل آن پیج SEO آڈٹ اور سائیٹ میپ معائنہ مفت"
+          proSummaryEn="Full GEO, AEO & EAO AI Search Scoring + Schema Authority Export"
+          proSummaryUr="مکمل GEO، AEO اور EAO اے آئی سرچ اسکورنگ اور اسکیما ایکسپورٹ"
+          featureLabel="Deep GEO, AEO & EAO Audit Suite"
+        />
+
         {/* Input Bar */}
         <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -100,12 +109,18 @@ export const SEOAuditPage: React.FC = () => {
                   className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-rose-500"
                 />
                 <button
-                  onClick={handleRunAudit}
+                  onClick={() => {
+                    if (!isPro && targetUrl.trim() !== 'https://zaynoor.ai') {
+                      openUpgradeModal('Custom Domain Deep GEO/AEO/EAO Audit');
+                      return;
+                    }
+                    handleRunAudit();
+                  }}
                   disabled={isAuditing}
                   className="px-5 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md shadow-rose-600/30 transition-all shrink-0"
                 >
                   {isAuditing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
-                  <span>Run Audit</span>
+                  <span>{isPro ? 'Run Deep Pro Audit' : 'Run Free Audit'}</span>
                 </button>
               </div>
             </div>

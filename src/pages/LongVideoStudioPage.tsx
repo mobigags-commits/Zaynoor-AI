@@ -19,10 +19,12 @@ import {
   RefreshCw,
   Film,
   Languages,
+  Crown,
 } from 'lucide-react';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 
 export const LongVideoStudioPage: React.FC = () => {
-  const { language, useCredits, pendingPrompt, setPendingPrompt } = useApp();
+  const { language, useCredits, pendingPrompt, setPendingPrompt, isPro, openUpgradeModal } = useApp();
   const [topic, setTopic] = useState('The Rise of Autonomous AI Systems & Future Cities');
   const [durationMinutes, setDurationMinutes] = useState<number>(3);
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16' | '1:1'>('16:9');
@@ -151,6 +153,16 @@ export const LongVideoStudioPage: React.FC = () => {
         </div>
       </div>
 
+      <div className="px-6 pt-4">
+        <PlanTierBanner
+          featureLabel="5m to 20m Long Video Studio"
+          freeSummaryEn="1-Min & 3-Min Multi-Scene Videos + Captions Free."
+          freeSummaryUr="1 اور 3 منٹ کی ویڈیوز و کیپشنز بالکل مفت۔"
+          proSummaryEn="5m, 10m, 15m & 20m Extended Movies + Dual Urdu/English Voice & Music."
+          proSummaryUr="5 سے 20 منٹ تک کی طویل ویڈیوز، دوہری آواز اور بیک گراؤنڈ میوزک پرو میں۔"
+        />
+      </div>
+
       {/* Configuration Form Bar */}
       <div className="p-4 border-b border-slate-800 bg-slate-900/40">
         <div className="max-w-7xl mx-auto space-y-4">
@@ -187,19 +199,29 @@ export const LongVideoStudioPage: React.FC = () => {
               <Clock className="w-3.5 h-3.5 text-purple-400" />
               <span className="font-semibold text-slate-300">Duration:</span>
               <div className="flex gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
-                {durationOptions.map((d) => (
-                  <button
-                    key={d}
-                    onClick={() => setDurationMinutes(d)}
-                    className={`px-2.5 py-1 rounded text-xs font-semibold transition-colors ${
-                      durationMinutes === d
-                        ? 'bg-purple-600 text-white shadow-sm'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {d}m
-                  </button>
-                ))}
+                {durationOptions.map((d) => {
+                  const proOnly = d > 3;
+                  return (
+                    <button
+                      key={d}
+                      onClick={() => {
+                        if (proOnly && !isPro) {
+                          openUpgradeModal(`${d}-Minute Long Video Studio`);
+                          return;
+                        }
+                        setDurationMinutes(d);
+                      }}
+                      className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                        durationMinutes === d
+                          ? 'bg-purple-600 text-white shadow-sm'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      <span>{d}m</span>
+                      {proOnly && !isPro && <Crown className="w-3 h-3 text-amber-400" />}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 

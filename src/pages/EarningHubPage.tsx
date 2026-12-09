@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 import {
   Coins,
   Sparkles,
@@ -37,6 +38,8 @@ export const EarningHubPage: React.FC = () => {
     setCurrentRoute,
     currency,
     addDeposit,
+    isPro,
+    openUpgradeModal,
   } = useApp();
 
   const [activeFormTab, setActiveFormTab] = useState<'all' | 'daily' | 'referral' | 'adsense' | 'task' | 'invoice'>('all');
@@ -180,6 +183,14 @@ Payment Receiving Instructions:
           </p>
         </div>
 
+        <PlanTierBanner
+          freeSummaryEn="Daily $2.50 Cash Claim + 15% Referral Commission + Micro-Tasks"
+          freeSummaryUr="روزانہ $2.50 کیش کلیم + 15% ریفرل کمیشن + مائیکرو ٹاسک کمائی"
+          proSummaryEn="30%–40% Lifetime Affiliate Boost + Priority Payouts + Pro Client Invoicing"
+          proSummaryUr="30% سے 40% لائف ٹائم کمیشن + VIP فاسٹ ودڈرال + کلائنٹ انوائس بلڈر"
+          featureLabel="30%–40% Pro Affiliate Commission Boost"
+        />
+
         {/* Global Feedback Banner */}
         {bonusFeedback && (
           <div
@@ -266,11 +277,23 @@ Payment Receiving Instructions:
               <div>
                 <span className="px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold inline-flex items-center gap-1.5 mb-1">
                   <Share2 className="w-3.5 h-3.5" />
-                  <span>Form 2: WhatsApp &amp; Social 30% Lifetime Affiliate Inviter</span>
+                  <span>
+                    Form 2: WhatsApp &amp; Social {isPro ? '30%–40% Pro' : '15% Free'} Affiliate Inviter
+                  </span>
                 </span>
                 <h3 className="text-xl sm:text-2xl font-bold text-white">
-                  {language === 'ur' ? 'واٹس ایپ اور سوشل میڈیا پر ریفر کریں اور 30% کمائیں' : 'Invite Via WhatsApp &amp; Earn 30% Lifetime Passive Income'}
+                  {language === 'ur'
+                    ? `واٹس ایپ پر ریفر کریں اور ${isPro ? '30%' : '15%'} کمائیں`
+                    : `Invite Via WhatsApp & Earn ${isPro ? '30% Pro' : '15% Free'} Passive Income`}
                 </h3>
+                {!isPro && (
+                  <button
+                    onClick={() => openUpgradeModal('30%–40% Pro Affiliate Commission Boost')}
+                    className="mt-1.5 text-[11px] font-bold text-amber-400 hover:underline"
+                  >
+                    Upgrade to Pro Paid for 2x (30%–40%) Commission Boost →
+                  </button>
+                )}
               </div>
               <span className="text-xs font-bold text-rose-400 font-mono">
                 Code: {customRefCode}

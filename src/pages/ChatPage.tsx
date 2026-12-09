@@ -3,6 +3,7 @@ import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
 import { ChatMessage } from '../types';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 import {
   Send,
   Sparkles,
@@ -34,7 +35,7 @@ import {
 type ResponseMode = 'text' | 'voice-answer' | 'live-voice';
 
 export const ChatPage: React.FC = () => {
-  const { language, useCredits, pendingPrompt, setPendingPrompt } = useApp();
+  const { language, user, isPro, openUpgradeModal, useCredits, pendingPrompt, setPendingPrompt } = useApp();
 
   // Chat State
   const [messages, setMessages] = useState<ChatMessage[]>([
@@ -46,13 +47,13 @@ export const ChatPage: React.FC = () => {
           ? 'خوش آمدید! میں زینور اے آئی وائس اینڈ نیورل اسسٹنٹ ہوں۔ آپ مجھ سے بول کر بات کر سکتے ہیں، قدرتی آواز میں جواب سن سکتے ہیں، اور اردو، انگریزی یا عربی میں بات چیت جاری رکھ سکتے ہیں۔ آپ آج کیا تخلیق کرنا چاہتے ہیں؟'
           : 'Welcome to Zaynoor AI Voice & Neural Assistant! You can converse with me hands-free via real-time speech, listen to natural voice responses, or switch between Urdu, English, and Arabic. How can I assist your workflow today?',
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      model: 'gemini-3.8-flash',
+      model: 'gemini-3.5-flash-lite',
     },
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [selectedModel, setSelectedModel] = useState('gemini-3.8-flash');
+  const [selectedModel, setSelectedModel] = useState(isPro ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite');
   const [voiceWarning, setVoiceWarning] = useState<string | null>(null);
 
   // Mode: Text Only vs Voice Answer vs Live Voice Conversation
@@ -308,6 +309,7 @@ export const ChatPage: React.FC = () => {
         body: JSON.stringify({
           messages: [...messages, userMsg].map((m) => ({ role: m.role, content: m.content })),
           model: selectedModel,
+          tier: user.tier,
         }),
       });
 
@@ -511,17 +513,21 @@ export const ChatPage: React.FC = () => {
             <Cpu className="w-3.5 h-3.5 text-rose-400" />
             <select
               value={selectedModel}
-              onChange={(e) => setSelectedModel(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (val === 'gemini-4-hydrogen' && !isPro) {
+                  openUpgradeModal('Gemini 4 Hydrogen — Deep Reasoning Pro Model');
+                  return;
+                }
+                setSelectedModel(val);
+              }}
               className="bg-transparent text-xs text-white focus:outline-none cursor-pointer"
             >
-              <option value="gemini-3.8-flash" className="bg-slate-900">
-                Gemini 3.8 Flash (High Speed)
+              <option value="gemini-3.5-flash-lite" className="bg-slate-900">
+                Gemini 3.5 Flash Lite (Free Fast)
               </option>
-              <option value="gemini-4-argon" className="bg-slate-900">
-                Gemini 4 Argon (STEM & Code)
-              </option>
-              <option value="gemini-3.1-flash-lite" className="bg-slate-900">
-                Flash Lite (Instant Voice)
+              <option value="gemini-4-hydrogen" className="bg-slate-900">
+                Gemini 4 Hydrogen (Pro Deep Reasoning)
               </option>
             </select>
           </div>
@@ -578,6 +584,16 @@ export const ChatPage: React.FC = () => {
             <Trash2 className="w-4 h-4" />
           </button>
         </div>
+      </div>
+
+      <div className="px-4 sm:px-6 pt-3">
+        <PlanTierBanner
+          freeSummaryEn="Gemini 3.5 Flash Lite + Bilingual Voice Chat"
+          freeSummaryUr="جیمینی 3.5 فلیش لائٹ + اردو/انگریزی وائس چیٹ مفت"
+          proSummaryEn="Gemini 4 Hydrogen Deep Reasoning + Extended Context Memory"
+          proSummaryUr="جیمینی 4 ہائیڈروجن ڈیپ ریزننگ + طویل کنٹیکسٹ میموری"
+          featureLabel="Gemini 4 Hydrogen Deep Reasoning"
+        />
       </div>
 
       {/* VOICE SETTINGS MODAL / DRAWER */}
@@ -885,7 +901,7 @@ export const ChatPage: React.FC = () => {
                       )}
 
                       <span className="font-mono text-[10px] text-rose-400/80">
-                        {msg.model || 'gemini-3.8-flash'}
+                        {msg.model || 'gemini-3.5-flash-lite'}
                       </span>
                     </div>
 

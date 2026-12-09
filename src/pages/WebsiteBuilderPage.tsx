@@ -16,9 +16,10 @@ import {
   Maximize2,
   Sliders,
 } from 'lucide-react';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 
 export const WebsiteBuilderPage: React.FC = () => {
-  const { language, setCurrentRoute, setActiveProjectCode, useCredits, pendingPrompt, setPendingPrompt } = useApp();
+  const { language, setCurrentRoute, setActiveProjectCode, useCredits, pendingPrompt, setPendingPrompt, isPro, openUpgradeModal } = useApp();
   const [prompt, setPrompt] = useState('A luxury real estate landing page with crimson accent lighting, property listings grid, and booking form');
   const [framework, setFramework] = useState('html-tailwind');
   const [theme, setTheme] = useState('luxury-dark');
@@ -147,6 +148,10 @@ export const WebsiteBuilderPage: React.FC = () => {
   };
 
   const handleDeployToVercel = () => {
+    if (!isPro) {
+      openUpgradeModal('1-Click Vercel Production Deploy');
+      return;
+    }
     setActiveProjectCode(generatedHtml);
     setCurrentRoute('vercel-deploy');
   };
@@ -203,6 +208,16 @@ export const WebsiteBuilderPage: React.FC = () => {
             <span>{language === 'ur' ? 'ورسل پر ڈیپلائے کریں' : 'Deploy to Vercel'}</span>
           </button>
         </div>
+      </div>
+
+      <div className="px-6 pt-4">
+        <PlanTierBanner
+          featureLabel="Pro Multi-Page Export & 1-Click Vercel Deploy"
+          freeSummaryEn="Generate full HTML/Tailwind site, live desktop/mobile preview & copy code Free."
+          freeSummaryUr="مکمل ویب سائٹ بنائیں، لائیو پری ویو دیکھیں اور کوڈ مفت کاپی کریں۔"
+          proSummaryEn="1-Click Vercel Production Hosting, Multi-Section Pro Layouts & SEO Meta."
+          proSummaryUr="1 کلک ورسل لائیو ہوسٹنگ اور پروڈکشن ایکسپورٹ پرو پیڈ میں۔"
+        />
       </div>
 
       {/* Prompt Bar */}

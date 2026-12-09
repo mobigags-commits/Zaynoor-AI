@@ -11,7 +11,9 @@ import {
   Flame,
   CheckCircle2,
   Filter,
+  Crown,
 } from 'lucide-react';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 
 export const ExploreToolsPage: React.FC = () => {
   const { setCurrentRoute, language } = useApp();
@@ -49,10 +51,18 @@ export const ExploreToolsPage: React.FC = () => {
           </h1>
           <p className="text-sm sm:text-base text-slate-400">
             {language === 'ur'
-              ? 'ہر ٹول کو آپ کے کام کی رفتار کو 10 گنا تیز کرنے کے لیے خاص طور پر تیار کیا گیا ہے۔'
-              : 'Enterprise-grade neural modules designed for developers, creators, researchers, and global enterprises.'}
+              ? 'ہر ٹول مفت (Free) اور پرو پیڈ (Pro Paid) دونوں موڈز میں کام کرتا ہے۔'
+              : 'Every module works in Free Starter mode and unlocks expanded capacity in Pro Paid mode.'}
           </p>
         </div>
+
+        <PlanTierBanner
+          featureLabel="All 70+ Tools Pro Suite"
+          freeSummaryEn="Access all 70+ AI tools, Pix Studio HD, Web/App Starters & Daily Earning Free."
+          freeSummaryUr="تمام 70+ ٹولز، ایچ ڈی پکس اور بنیادی بلڈرز بالکل مفت استعمال کریں۔"
+          proSummaryEn="4K Pix without watermark, 20m Videos, Full Gradle/Vercel Exports & 30%–40% Commissions."
+          proSummaryUr="4K پکس بغیر واٹر مارک، 20 منٹ ویڈیوز، مکمل کوڈ ایکسپورٹ اور 30–40% کمیشن پرو میں۔"
+        />
 
         {/* Search & Category Filter Bar */}
         <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 space-y-4 backdrop-blur-md">
@@ -110,6 +120,9 @@ export const ExploreToolsPage: React.FC = () => {
                     )}
                   </div>
                   <div className="flex gap-1">
+                    <span className="px-1.5 py-0.5 rounded text-[9px] bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+                      FREE + PRO
+                    </span>
                     {tool.isPopular && (
                       <span className="px-2 py-0.5 rounded text-[10px] bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold">
                         HOT

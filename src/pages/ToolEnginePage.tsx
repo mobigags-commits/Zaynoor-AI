@@ -25,9 +25,10 @@ import {
   Trash2,
   Folder,
 } from 'lucide-react';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 
 export const ToolEnginePage: React.FC = () => {
-  const { currentRoute, setCurrentRoute, language, useCredits, user, theme, toggleTheme, setLanguage } = useApp();
+  const { currentRoute, setCurrentRoute, language, useCredits, user, isPro } = useApp();
   const routeData = ALL_ROUTES.find((r) => r.id === currentRoute) || ALL_ROUTES[0];
 
   const [inputVal, setInputVal] = useState('');
@@ -81,6 +82,7 @@ export const ToolEnginePage: React.FC = () => {
           tool: currentRoute,
           input: inputVal,
           language,
+          tier: user.tier,
           options: { option: selectedOption },
         }),
       });
@@ -164,6 +166,15 @@ export const ToolEnginePage: React.FC = () => {
             <ArrowRight className="w-3.5 h-3.5" />
           </button>
         </div>
+
+        {/* Free vs Pro Banner */}
+        <PlanTierBanner
+          featureLabel={`${routeData.nameEn} Pro Mode`}
+          freeSummaryEn="Standard Fast Execution (12 credits/run) + Copy & Speech Output Free."
+          freeSummaryUr="تیز رفتار معیاری رن (مفت پلان) + کاپی اور آواز سہولت۔"
+          proSummaryEn="Gemini 4 Hydrogen Deep Reasoning, Extended Multi-Variation Output & Priority Queue."
+          proSummaryUr="جیمینائی 4 ہائیڈروجن ڈیپ ریزننگ، اضافی ویری ایشنز اور ترجیحی رفتار پرو میں۔"
+        />
 
         {/* Ad Placement */}
         <AdBanner placement="header" />

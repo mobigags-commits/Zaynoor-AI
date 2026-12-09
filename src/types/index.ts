@@ -84,7 +84,7 @@ export interface BlogPost {
 
 export interface Transaction {
   id: string;
-  type: 'deposit' | 'withdrawal' | 'ad_revenue' | 'referral' | 'task_reward';
+  type: 'deposit' | 'withdrawal' | 'ad_revenue' | 'referral' | 'task_reward' | 'plan_upgrade';
   amount: number;
   status: 'completed' | 'pending' | 'rejected';
   method: string;
@@ -102,4 +102,17 @@ export interface WalletData {
   adEarnings: number;
   referralEarnings: number;
   taskEarnings: number;
+}
+
+export interface GeneratedPixItem {
+  id: string;
+  title: string;
+  prompt: string;
+  mode: 'generate' | 'edit' | 'logo' | 'poster' | 'bg-remove';
+  aspectRatio: string;
+  resolution: string;
+  engine: string;
+  dataUrl: string;
+  createdAt: string;
+  isProQuality: boolean;
 }

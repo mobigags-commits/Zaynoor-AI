@@ -16,6 +16,8 @@ import {
   LayoutDashboard,
   Wallet,
   Coins,
+  Image as ImageIcon,
+  Crown,
 } from 'lucide-react';
 import { PWAInstallButton } from '../common/PWAInstallButton';
 
@@ -31,6 +33,8 @@ export const Navbar: React.FC = () => {
     setIsCommandPaletteOpen,
     wallet,
     currency,
+    isPro,
+    openUpgradeModal,
     setIsOrderModalOpen,
     setIsFeedbackModalOpen,
   } = useApp();
@@ -38,15 +42,15 @@ export const Navbar: React.FC = () => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navItems = [
+    { id: 'image-generator', labelEn: 'Pix Studio', labelUr: 'تصویر بنائیں', icon: ImageIcon },
     { id: 'wallet', labelEn: 'Wallet (PKR/$)', labelUr: 'والٹ و ادائیگی', icon: Layers },
     { id: 'earning-hub', labelEn: 'Earning Hub', labelUr: 'مفت کمائی', icon: Sparkles },
     { id: 'chat', labelEn: 'AI Chat', labelUr: 'اے آئی چیٹ', icon: Sparkles },
     { id: 'explore-tools', labelEn: 'All 70+ Tools', labelUr: 'تمام 70+ ٹولز', icon: Layers },
-    { id: 'website-builder', labelEn: 'Website Builder', labelUr: 'ویب بلڈر', icon: Layers },
-    { id: 'app-builder', labelEn: 'Android Builder', labelUr: 'اینڈرائیڈ بلڈر', icon: Smartphone },
-    { id: 'long-video-studio', labelEn: 'Long Video (20m)', labelUr: 'ویڈیو اسٹوڈیو', icon: Clapperboard },
-    { id: 'vercel-deploy', labelEn: 'Vercel Deploy', labelUr: 'ورسل ڈیپلائے', icon: Zap },
-    { id: 'pricing', labelEn: 'Pricing', labelUr: 'قیمتیں', icon: Zap },
+    { id: 'website-builder', labelEn: 'Web Builder', labelUr: 'ویب بلڈر', icon: Layers },
+    { id: 'app-builder', labelEn: 'Android', labelUr: 'اینڈرائیڈ', icon: Smartphone },
+    { id: 'long-video-studio', labelEn: 'Video (20m)', labelUr: 'ویڈیو اسٹوڈیو', icon: Clapperboard },
+    { id: 'pricing', labelEn: 'Free / Pro', labelUr: 'فری / پرو', icon: Crown },
   ];
 
   const handleNavClick = (routeId: string) => {
@@ -170,6 +174,20 @@ export const Navbar: React.FC = () => {
                 ? `Rs ${(wallet.availableBalance * 280).toLocaleString()}`
                 : `$${wallet.availableBalance.toFixed(2)}`}
             </span>
+          </button>
+
+          {/* Active Plan Tier Badge (Free vs Pro Paid) */}
+          <button
+            onClick={() => openUpgradeModal()}
+            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-xs font-extrabold transition-all cursor-pointer ${
+              isPro
+                ? 'bg-gradient-to-r from-amber-500/20 to-rose-600/20 border-amber-400/50 text-amber-300 hover:border-amber-300'
+                : 'bg-slate-900 border-emerald-500/40 text-emerald-300 hover:border-emerald-400'
+            }`}
+            title={language === 'ur' ? 'فری اور پرو پیڈ پلان تبدیل کریں' : 'Switch Free / Pro Paid Plan'}
+          >
+            <Crown className={`w-3.5 h-3.5 ${isPro ? 'text-amber-400' : 'text-emerald-400'}`} />
+            <span>{user.tier.toUpperCase()}</span>
           </button>
 
           {/* Credits Badge */}

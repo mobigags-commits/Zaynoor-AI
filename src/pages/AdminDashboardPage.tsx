@@ -334,7 +334,7 @@ export const AdminDashboardPage: React.FC = () => {
         success: false,
         latencyMs: 0,
         status: 'Connection Error',
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         response: err.message,
       });
     } finally {
@@ -607,7 +607,7 @@ export const AdminDashboardPage: React.FC = () => {
                     </span>
                   </div>
                   <div className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
-                    <span>Google GenAI Adapter (gemini-3.8-flash)</span>
+                    <span>Google GenAI Adapter (gemini-4-hydrogen)</span>
                     <span className="text-emerald-400 font-semibold flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />{' '}
                       {aiTestResult
@@ -1213,7 +1213,7 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
                 <div>
                   <h4 className="font-bold text-white">Google Gemini GenAI SDK</h4>
-                  <p className="text-slate-400 text-[11px]">Models: gemini-3.8-flash, gemini-4-argon</p>
+                  <p className="text-slate-400 text-[11px]">Models: gemini-4-hydrogen (Pro), gemini-3.5-flash-lite (Free)</p>
                 </div>
                 <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold">
                   Primary Engine

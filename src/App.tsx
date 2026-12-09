@@ -8,6 +8,7 @@ import { CookieConsent } from './components/layout/CookieConsent';
 import { CustomOrderModal } from './components/common/CustomOrderModal';
 import { FeedbackModal } from './components/common/FeedbackModal';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
+import { PlanUpgradeModal } from './components/common/PlanUpgradeModal';
 
 // Pages
 import { HomePage } from './pages/HomePage';
@@ -31,6 +32,7 @@ import { AboutPage } from './pages/AboutPage';
 import { HelpCenterPage } from './pages/HelpCenterPage';
 import { UserDashboardPage } from './pages/UserDashboardPage';
 import { SecuritySettingsPage } from './pages/SecuritySettingsPage';
+import { ImageStudioPage } from './pages/ImageStudioPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ALL_ROUTES } from './data/routesData';
 
@@ -51,6 +53,12 @@ const AppContent: React.FC = () => {
         return <AppBuilderPage />;
       case 'long-video-studio':
         return <LongVideoStudioPage />;
+      case 'image-generator':
+      case 'image-editor':
+      case 'logo-maker':
+      case 'poster-maker':
+      case 'background-remover':
+        return <ImageStudioPage />;
       case 'vercel-deploy':
         return <VercelDeployPage />;
       case 'seo-audit':
@@ -134,6 +142,7 @@ const AppContent: React.FC = () => {
       <OfflineIndicator />
       <CustomOrderModal isOpen={isOrderModalOpen} onClose={() => setIsOrderModalOpen(false)} />
       <FeedbackModal isOpen={isFeedbackModalOpen} onClose={() => setIsFeedbackModalOpen(false)} />
+      <PlanUpgradeModal />
     </div>
   );
 };

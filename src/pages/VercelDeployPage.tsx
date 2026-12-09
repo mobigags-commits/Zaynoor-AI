@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { VercelDeployment } from '../types';
+import { PlanTierBanner } from '../components/common/PlanTierBanner';
 import {
   Zap,
   Globe,
@@ -21,7 +22,7 @@ import {
 } from 'lucide-react';
 
 export const VercelDeployPage: React.FC = () => {
-  const { language, activeProjectCode } = useApp();
+  const { language, activeProjectCode, isPro, openUpgradeModal } = useApp();
   const [projectName, setProjectName] = useState('zaynoor-app');
   const [targetEnv, setTargetEnv] = useState<'preview' | 'production'>('preview');
   const [buildCommand, setBuildCommand] = useState('npm run build');
@@ -48,6 +49,10 @@ export const VercelDeployPage: React.FC = () => {
   }, []);
 
   const handleDeploy = async (envType: 'preview' | 'production') => {
+    if (envType === 'production' && !isPro) {
+      openUpgradeModal('Vercel Production Edge Publishing');
+      return;
+    }
     setIsDeploying(true);
     setTargetEnv(envType);
 
@@ -81,6 +86,10 @@ export const VercelDeployPage: React.FC = () => {
   };
 
   const handleVerifyDomain = () => {
+    if (!isPro) {
+      openUpgradeModal('Custom Domain SSL Linking');
+      return;
+    }
     if (!customDomain.trim()) return;
     setDomainVerified(true);
   };
@@ -139,9 +148,19 @@ export const VercelDeployPage: React.FC = () => {
             ) : (
               <Zap className="w-3.5 h-3.5" />
             )}
-            <span>Publish to Production</span>
+            <span>{isPro ? 'Publish to Production' : 'Publish Production (Pro)'}</span>
           </button>
         </div>
+      </div>
+
+      <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 pt-4">
+        <PlanTierBanner
+          freeSummaryEn="Instant Preview Edge Deployment & Build Log Streaming"
+          freeSummaryUr="فوری پریویو ڈیپلائمنٹ اور بلڈ لاگز اسٹریمنگ مفت"
+          proSummaryEn="Production Edge Release + Custom Domain SSL Linking"
+          proSummaryUr="پروڈکشن ریلیز، کسٹم ڈومین SSL اور سی آئی/سی ڈی آٹومیشن"
+          featureLabel="Vercel Production Edge Publishing"
+        />
       </div>
 
       {/* Main Workspace */}

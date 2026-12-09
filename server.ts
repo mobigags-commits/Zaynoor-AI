@@ -2,7 +2,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Type } from '@google/genai';
 import { db } from './server-db.ts';
 
 dotenv.config();
@@ -91,7 +91,14 @@ setInterval(() => {
 let aiClient: GoogleGenAI | null = null;
 if (process.env.GEMINI_API_KEY) {
   try {
-    aiClient = new GoogleGenAI();
+    aiClient = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
   } catch (err) {
     console.warn('Could not initialize GoogleGenAI with env key:', err);
   }
@@ -145,18 +152,25 @@ app.get('/api/health', (_req: Request, res: Response) => {
     status: 'ok',
     service: 'Zaynoor AI Premium API',
     hasApiKey: !!process.env.GEMINI_API_KEY,
-    availableModels: ['gemini-3.8-flash', 'gemini-4-argon', 'gemini-3.1-flash-lite'],
+    availableModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
     time: new Date().toISOString(),
   });
 });
 
 // 2. Chat endpoint (Gemini with contextual history)
 app.post('/api/chat', async (req: Request, res: Response) => {
-  const { messages, model = 'gemini-3.8-flash', systemInstruction } = req.body;
+  const { messages, model = 'gemini-4-hydrogen', systemInstruction, tier = 'Free' } = req.body;
 
   if (!messages || !Array.isArray(messages)) {
     return res.status(400).json({ error: 'Messages array is required' });
   }
+
+  const activeModel =
+    model === 'gemini-3.5-flash-lite' || tier === 'Free'
+      ? model === 'gemini-4-hydrogen'
+        ? 'gemini-4-hydrogen'
+        : 'gemini-3.5-flash-lite'
+      : 'gemini-4-hydrogen';
 
   // If Gemini API is available
   if (aiClient && process.env.GEMINI_API_KEY) {
@@ -167,22 +181,18 @@ app.post('/api/chat', async (req: Request, res: Response) => {
       }));
 
       const response = await aiClient.models.generateContent({
-        model: model || 'gemini-3.8-flash',
+        model: activeModel,
         contents,
         config: systemInstruction ? { systemInstruction } : undefined,
       });
 
       const reply = response.text || 'No response generated.';
-      return res.json({ role: 'assistant', content: reply, model });
+      return res.json({ role: 'assistant', content: reply, model: activeModel, tier });
     } catch (error: any) {
       console.error('Gemini Chat error:', error);
-      // Fallback with graceful notification
-      const lastUserMsg = messages[messages.length - 1]?.content || '';
-      return res.json({
-        role: 'assistant',
-        content: `[Zaynoor AI Assistant]: Here is an analysis for "${lastUserMsg.slice(0, 100)}":\n\nI processed your request using the Zaynoor neural framework. To activate live API generation with Google GenAI, ensure GEMINI_API_KEY is configured in your project settings.\n\nKey takeaways:\n1. Structured processing completed\n2. Ready to execute code or creative transformations\n3. Select any of the 70+ tools in the sidebar to specialize this output!`,
-        model,
-        warning: error.message,
+      return res.status(502).json({
+        error: error.message || 'Upstream Gemini API error',
+        model: activeModel,
       });
     }
   }
@@ -191,26 +201,31 @@ app.post('/api/chat', async (req: Request, res: Response) => {
   const lastUserMsg = messages[messages.length - 1]?.content || '';
   return res.json({
     role: 'assistant',
-    content: `[Zaynoor AI Demo Engine]: Received prompt: "${lastUserMsg.slice(0, 120)}".\n\nZaynoor AI is ready. You can configure your GEMINI_API_KEY in the environment or admin dashboard to enable uninterrupted real-time streaming.\n\nAll tools, website builders, long-form video studios, and SEO optimization suites are active!`,
-    model: 'zaynoor-neural-v2',
+    content: `[Zaynoor AI Demo Engine • ${tier} Mode]: Received prompt: "${lastUserMsg.slice(0, 120)}".\n\nConfigure GEMINI_API_KEY in project settings to enable live Gemini responses. All local tools, Pix Studio, website builders, and wallet workflows remain active.`,
+    model: 'zaynoor-local-engine',
+    tier,
   });
 });
 
 // 3. Specialized AI Tool Generator endpoint
 app.post('/api/generate-tool', async (req: Request, res: Response) => {
-  const { tool, input, language = 'en', options = {} } = req.body;
+  const { tool, toolId, input, language = 'en', options = {}, tier = 'Free' } = req.body;
+  const resolvedTool = tool || toolId || 'ai-assistant';
 
   if (!input) {
     return res.status(400).json({ error: 'Input is required' });
   }
 
+  const isProTier = tier === 'Pro' || tier === 'Enterprise';
+  const selectedModel = isProTier ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite';
+
   let prompt = '';
-  switch (tool) {
+  switch (resolvedTool) {
     case 'translator':
       prompt = `Translate the following text accurately into ${options.targetLanguage || 'Urdu'} preserving tone and nuances. If translating to Urdu, provide beautiful Nastaliq-friendly script.\n\nText:\n${input}`;
       break;
     case 'rewriter':
-      prompt = `Rewrite the following text with tone: ${options.tone || 'professional and engaging'}. Provide 2 distinct variations.\n\nText:\n${input}`;
+      prompt = `Rewrite the following text with tone: ${options.tone || 'professional and engaging'}. Provide ${isProTier ? '3 polished Pro variations with SEO keywords' : '2 distinct variations'}.\n\nText:\n${input}`;
       break;
     case 'grammar':
       prompt = `Analyze the grammar, spelling, and phrasing of the following text. List specific corrections and provide a clean perfected version.\n\nText:\n${input}`;
@@ -219,43 +234,131 @@ app.post('/api/generate-tool', async (req: Request, res: Response) => {
       prompt = `Provide a concise, high-impact summary of this text in ${options.format || 'bullet points and executive summary'}.\n\nText:\n${input}`;
       break;
     case 'coding':
+    case 'coding-assistant':
       prompt = `Act as an expert senior software engineer. Write clean, production-ready code in ${options.language || 'TypeScript'} for this requirement:\n\n${input}\n\nInclude explanations and complexity breakdown.`;
       break;
     case 'debugger':
       prompt = `Analyze this code for bugs, performance bottlenecks, and security issues. Provide the fixed code and step-by-step resolution:\n\n${input}`;
       break;
     case 'math':
+    case 'math-assistant':
       prompt = `Solve this mathematics or scientific problem step-by-step with clear formulas, explanations, and final answer:\n\n${input}`;
       break;
     default:
-      prompt = `Perform ${tool} processing on the following input:\n\n${input}`;
+      prompt = `Perform ${resolvedTool} processing (${isProTier ? 'Pro Deep Edition' : 'Standard Free Edition'}) on the following input:\n\n${input}`;
   }
 
   if (aiClient && process.env.GEMINI_API_KEY) {
     try {
       const response = await aiClient.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: selectedModel,
         contents: prompt,
       });
-      return res.json({ result: response.text, tool, success: true });
+      return res.json({ result: response.text, tool, model: selectedModel, tier, success: true });
     } catch (err: any) {
       console.error('Tool error:', err);
+      return res.status(502).json({ error: err.message || 'AI generation failed', tool });
     }
   }
 
-  // High quality structured mock/fallback response
+  // Transparent local engine fallback when GEMINI_API_KEY is not provisioned
   let simulated = '';
   if (tool === 'translator') {
     simulated = language === 'ur'
-      ? `[ترجمہ]: ${input}\n\nزینور اے آئی نے اس متن کا کامیابی سے بامعنی ترجمہ کیا ہے۔`
-      : `[Translation]: ${input}\n\nSuccessfully localized with Zaynoor AI linguistic engine.`;
-  } else if (tool === 'coding' || tool === 'debugger') {
-    simulated = `// Zaynoor AI Generated Code\n// Requirement: ${input.slice(0, 50)}\n\nexport function executeSolution() {\n  console.log("Optimized execution with Zaynoor AI engine");\n  return { success: true, timestamp: Date.now() };\n}\n\n/* Complexity: O(n) | Memory: O(1) */`;
+      ? `[ترجمہ (${tier})]: ${input}\n\nزینور اے آئی لوکل انجن کے ذریعے ترجمہ مکمل۔`
+      : `[Translation (${tier})]: ${input}\n\nProcessed via Zaynoor local linguistic preview.`;
+  } else if (tool === 'coding' || tool === 'coding-assistant' || tool === 'debugger') {
+    simulated = `// Zaynoor Local Code Preview (${tier} Mode)\n// Requirement: ${input.slice(0, 50)}\n\nexport function executeSolution() {\n  return { success: true, tier: "${tier}", timestamp: Date.now() };\n}`;
   } else {
-    simulated = `### Zaynoor AI Analysis for ${tool}\n\n**Processed Content:**\n${input}\n\n**Key Output:**\n- Synthesized high-fidelity insights\n- Optimized for readability and professional delivery\n- Ready for copy and export.`;
+    simulated = `### Zaynoor Local Preview (${tier} Mode) for ${tool}\n\n**Input:**\n${input}\n\n**Summary:**\n- Structured preview generated locally\n- Set GEMINI_API_KEY on the server for live Gemini neural outputs.`;
   }
 
-  return res.json({ result: simulated, tool, success: true });
+  return res.json({ result: simulated, tool, tier, localPreview: true, success: true });
+});
+
+// 3b. AI Pix & Vector Illustration Blueprint Generator (Gemini 4 Hydrogen)
+app.post('/api/images/generate', async (req: Request, res: Response) => {
+  const {
+    prompt,
+    style = 'luxury-crimson',
+    aspectRatio = '1:1',
+    tier = 'Free',
+  } = req.body;
+
+  if (!prompt || !String(prompt).trim()) {
+    return res.status(400).json({ error: 'Image prompt is required.' });
+  }
+
+  if (!aiClient || !process.env.GEMINI_API_KEY) {
+    return res.json({
+      success: false,
+      mode: 'canvas-studio',
+      message: 'GEMINI_API_KEY not set — using local Zaynoor Canvas Pix Studio renderer.',
+    });
+  }
+
+  try {
+    const isPro = tier === 'Pro' || tier === 'Enterprise';
+    const [w, h] =
+      aspectRatio === '16:9'
+        ? [1280, 720]
+        : aspectRatio === '9:16'
+        ? [720, 1280]
+        : aspectRatio === '4:3'
+        ? [1024, 768]
+        : aspectRatio === '21:9'
+        ? [1344, 576]
+        : [1024, 1024];
+
+    const response = await aiClient.models.generateContent({
+      model: isPro ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite',
+      contents: `Design a rich, multi-layered, gallery-grade SVG vector illustration (${w}x${h} viewBox="0 0 ${w} ${h}") for the prompt: "${String(prompt).slice(0, 300)}".
+Visual style: ${style}.
+Requirements:
+- Pure self-contained <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"> with NO external URLs or scripts.
+- Include linearGradient/radialGradient backgrounds, lighting glow, geometric/illustrative shapes matching the subject, and balanced composition.
+- Return valid JSON matching the schema.`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            title: { type: Type.STRING },
+            artDirection: { type: Type.STRING },
+            paletteColors: { type: Type.ARRAY, items: { type: Type.STRING } },
+            svgMarkup: { type: Type.STRING },
+          },
+          required: ['title', 'svgMarkup'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text || '{}').trim());
+    if (!parsed.svgMarkup || !String(parsed.svgMarkup).includes('<svg')) {
+      return res.json({
+        success: false,
+        mode: 'canvas-studio',
+        message: 'Fallback to Zaynoor Canvas Pix renderer.',
+      });
+    }
+
+    return res.json({
+      success: true,
+      mode: 'gemini-vector',
+      model: isPro ? 'gemini-4-hydrogen' : 'gemini-3.5-flash-lite',
+      title: parsed.title || 'AI Pix Creation',
+      artDirection: parsed.artDirection || style,
+      paletteColors: parsed.paletteColors || [],
+      svgMarkup: parsed.svgMarkup,
+    });
+  } catch (err: any) {
+    console.warn('Image vector generation fallback:', err?.message || err);
+    return res.json({
+      success: false,
+      mode: 'canvas-studio',
+      message: err?.message || 'Using Zaynoor Canvas Pix Studio renderer.',
+    });
+  }
 });
 
 // 4. AI Website Builder endpoint
@@ -356,7 +459,7 @@ app.post('/api/website-builder/generate', async (req: Request, res: Response) =>
   if (aiClient && process.env.GEMINI_API_KEY) {
     try {
       const response = await aiClient.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: `Generate a single, complete, beautiful responsive HTML file using Tailwind CSS CDN and Google Fonts for this prompt:\n"${prompt}".\nReturn ONLY valid HTML inside an HTML document. Do not wrap in markdown code blocks if possible, or only pure code.`,
       });
       let generatedCode = response.text || defaultHtml;
@@ -979,6 +1082,36 @@ app.post('/api/wallet/withdraw', (req: Request, res: Response) => {
   });
 });
 
+app.post('/api/wallet/upgrade', (req: Request, res: Response) => {
+  const { tier, amountUSD, userName, userEmail } = req.body;
+  if (!tier || !['Pro', 'Enterprise'].includes(tier)) {
+    return res.status(400).json({ error: 'Valid paid tier (Pro or Enterprise) is required.' });
+  }
+  const amount = Number(amountUSD) > 0 ? Number(amountUSD) : tier === 'Enterprise' ? 99 : 29;
+
+  const tx = db.createTransaction({
+    userId: 'usr_current',
+    userName: userName || 'Account Holder',
+    userEmail: userEmail || 'user@zaynoor.ai',
+    type: 'deposit',
+    amount,
+    status: 'completed',
+    method: `ZAYNOOR ${String(tier).toUpperCase()} PLAN`,
+    reference: `UPG-${Date.now().toString().slice(-4)}`,
+    accountDetails: `Activated ${tier} Paid Subscription via Wallet Balance`,
+    fee: 0,
+    date: new Date().toLocaleString(),
+  });
+  db.logAction('PLAN_UPGRADE', userEmail || 'user', `Upgraded workspace to ${tier} ($${amount})`, 'info');
+
+  res.json({
+    success: true,
+    transaction: tx,
+    tier,
+    message: `${tier} Paid Plan activated permanently!`,
+  });
+});
+
 app.get('/api/admin/wallet/transactions', (_req: Request, res: Response) => {
   res.json({ transactions: db.getWalletTransactions() });
 });
@@ -1073,7 +1206,7 @@ app.post('/api/admin/test-ai-connection', async (_req: Request, res: Response) =
   if (aiClient && process.env.GEMINI_API_KEY) {
     try {
       const result = await aiClient.models.generateContent({
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         contents: 'Ping: reply with "PONG - Zaynoor AI Neural Gateway verified."',
       });
       const latencyMs = Date.now() - start;
@@ -1081,7 +1214,7 @@ app.post('/api/admin/test-ai-connection', async (_req: Request, res: Response) =
       return res.json({
         success: true,
         latencyMs,
-        model: 'gemini-3.8-flash',
+        model: 'gemini-4-hydrogen',
         response: result.text?.trim() || 'PONG',
         status: 'Connected & High Throughput',
       });

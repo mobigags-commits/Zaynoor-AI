@@ -22,23 +22,27 @@ import {
   Play,
   Wallet,
   Coins,
+  Image as ImageIcon,
+  Crown,
 } from 'lucide-react';
 
 export const HomePage: React.FC = () => {
-  const { setCurrentRoute, language, useCredits, setPendingPrompt } = useApp();
+  const { setCurrentRoute, language, useCredits, setPendingPrompt, isPro, openUpgradeModal } = useApp();
   const [heroPrompt, setHeroPrompt] = useState('');
-  const [selectedAction, setSelectedAction] = useState<'chat' | 'website' | 'video' | 'android'>('chat');
+  const [selectedAction, setSelectedAction] = useState<'chat' | 'pix' | 'website' | 'video' | 'android'>('chat');
 
   const handleHeroSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = heroPrompt.trim();
     if (!trimmed) {
-      setCurrentRoute('chat');
+      setCurrentRoute(selectedAction === 'pix' ? 'image-generator' : 'chat');
       return;
     }
     setPendingPrompt(trimmed);
     useCredits(10);
-    if (selectedAction === 'website') {
+    if (selectedAction === 'pix') {
+      setCurrentRoute('image-generator');
+    } else if (selectedAction === 'website') {
       setCurrentRoute('website-builder');
     } else if (selectedAction === 'video') {
       setCurrentRoute('long-video-studio');
@@ -50,6 +54,7 @@ export const HomePage: React.FC = () => {
   };
 
   const quickShortcuts = [
+    { id: 'image-generator', labelEn: 'Pix & Image Studio', labelUr: 'تصویر بنائیں (Pix)', icon: ImageIcon, color: 'from-rose-500 to-amber-500' },
     { id: 'wallet', labelEn: 'Wallet (PKR/$)', labelUr: 'والٹ و ادائیگی', icon: Wallet, color: 'from-emerald-500 to-teal-500' },
     { id: 'earning-hub', labelEn: 'Zero-Invest Earning', labelUr: 'مفت کمائی سینٹر', icon: Coins, color: 'from-amber-500 to-orange-500' },
     { id: 'chat', labelEn: 'AI Chat', labelUr: 'اے آئی چیٹ', icon: Sparkles, color: 'from-amber-500 to-rose-500' },
@@ -57,8 +62,7 @@ export const HomePage: React.FC = () => {
     { id: 'app-builder', labelEn: 'Android Builder', labelUr: 'اینڈرائیڈ بلڈر', icon: Smartphone, color: 'from-emerald-500 to-teal-500' },
     { id: 'long-video-studio', labelEn: '20-Min Video Studio', labelUr: 'لانگ ویڈیو اسٹوڈیو', icon: Clapperboard, color: 'from-purple-500 to-rose-500' },
     { id: 'vercel-deploy', labelEn: 'Vercel Deploy', labelUr: 'ورسل ڈیپلائے', icon: Zap, color: 'from-pink-500 to-red-500' },
-    { id: 'translator', labelEn: 'Urdu Translator', labelUr: 'اردو مترجم', icon: Layers, color: 'from-orange-500 to-rose-500' },
-    { id: 'coding-assistant', labelEn: 'Coding Assistant', labelUr: 'کوڈنگ اسسٹنٹ', icon: Code, color: 'from-indigo-500 to-blue-500' },
+    { id: 'pricing', labelEn: 'Free & Pro Plans', labelUr: 'فری اور پرو پلانز', icon: Crown, color: 'from-amber-500 to-rose-600' },
     { id: 'seo-audit', labelEn: 'SEO / GEO Suite', labelUr: 'ایس ای او اور GEO', icon: TrendingUp, color: 'from-rose-500 to-red-600' },
   ];
 
@@ -122,7 +126,7 @@ export const HomePage: React.FC = () => {
         {/* Interactive Prompt Command Center */}
         <div className="max-w-3xl mx-auto mb-12">
           {/* Action Mode Selector Tabs */}
-          <div className="flex items-center justify-center gap-2 mb-3 text-xs font-semibold">
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-3 text-xs font-semibold">
             <button
               onClick={() => setSelectedAction('chat')}
               className={`px-4 py-1.5 rounded-full transition-all ${
@@ -132,6 +136,16 @@ export const HomePage: React.FC = () => {
               }`}
             >
               💬 {language === 'ur' ? 'اے آئی چیٹ' : 'AI Chat'}
+            </button>
+            <button
+              onClick={() => setSelectedAction('pix')}
+              className={`px-4 py-1.5 rounded-full transition-all ${
+                selectedAction === 'pix'
+                  ? 'bg-white text-rose-950 font-bold shadow-md'
+                  : 'bg-rose-950/60 text-rose-200 hover:bg-rose-900/60 border border-rose-800/60'
+              }`}
+            >
+              🎨 {language === 'ur' ? 'پکس بنائیں (Pix)' : 'Create Pix / Image'}
             </button>
             <button
               onClick={() => setSelectedAction('website')}
@@ -176,7 +190,11 @@ export const HomePage: React.FC = () => {
                 value={heroPrompt}
                 onChange={(e) => setHeroPrompt(e.target.value)}
                 placeholder={
-                  selectedAction === 'website'
+                  selectedAction === 'pix'
+                    ? language === 'ur'
+                      ? 'مثلاً: لگژری کرمسن کرسٹل یا یوٹیوب تھمب نیل تصویر بنائیں...'
+                      : 'Describe a picture, logo, or poster (e.g. Futuristic luxury crimson crystal)...'
+                    : selectedAction === 'website'
                     ? language === 'ur'
                       ? 'مثلاً: جدید ریستوراں کے لیے لگژری ڈارک موڈ ویب سائٹ بنائیں...'
                       : 'Describe your website (e.g. Luxury restaurant landing page with booking)...'
@@ -229,6 +247,28 @@ export const HomePage: React.FC = () => {
                 </button>
               );
             })}
+          </div>
+          {/* Free vs Pro Paid Quick Bar */}
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs">
+            <span className="px-3 py-1.5 rounded-full bg-emerald-950/80 border border-emerald-500/40 text-emerald-200 font-semibold">
+              {language === 'ur' ? '✓ تمام بنیادی ٹولز اور HD پکس بالکل مفت (Free)' : '✓ All Core Tools & HD Pix Free'}
+            </span>
+            <button
+              type="button"
+              onClick={() => openUpgradeModal()}
+              className="px-4 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-rose-600 text-white font-bold shadow-md flex items-center gap-1.5 hover:scale-105 transition-transform cursor-pointer"
+            >
+              <Crown className="w-3.5 h-3.5" />
+              <span>
+                {isPro
+                  ? language === 'ur'
+                    ? 'پرو پیڈ فعال ہے'
+                    : 'Pro Paid Active'
+                  : language === 'ur'
+                  ? '4K و 20m پرو پیڈ ان لاک کریں'
+                  : 'Upgrade to Pro Paid (4K & 20m)'}
+              </span>
+            </button>
           </div>
         </div>
       </section>

@@ -10,8 +10,14 @@ interface AppContextType {
   theme: Theme;
   toggleTheme: () => void;
   user: User;
+  isPro: boolean;
   useCredits: (amount: number) => boolean;
   activatePlan: (tier: 'Free' | 'Pro' | 'Enterprise', bonusCredits: number) => void;
+  upgradeWithWallet: (
+    tier: 'Pro' | 'Enterprise',
+    priceUSD: number,
+    bonusCredits: number
+  ) => { success: boolean; message: string };
   adSettings: AdSettings;
   updateAdSettings: (newSettings: Partial<AdSettings>) => void;
   cookieConsent: boolean | null;
@@ -27,6 +33,10 @@ interface AppContextType {
   setIsOrderModalOpen: (open: boolean) => void;
   isFeedbackModalOpen: boolean;
   setIsFeedbackModalOpen: (open: boolean) => void;
+  isUpgradeModalOpen: boolean;
+  setIsUpgradeModalOpen: (open: boolean) => void;
+  upgradeFeatureLabel: string;
+  openUpgradeModal: (featureLabel?: string) => void;
   // Wallet & Earnings
   wallet: WalletData;
   transactions: Transaction[];
@@ -69,9 +79,9 @@ const defaultUser: User = {
   name: 'Zaynoor Architect',
   email: 'architect@zaynoor.ai',
   role: 'admin',
-  tier: 'Enterprise',
-  credits: 9450,
-  maxCredits: 10000,
+  tier: 'Free',
+  credits: 1000,
+  maxCredits: 1000,
   avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
   referralCode: 'ZAYNOOR-9982',
 };
@@ -179,6 +189,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [pendingPrompt, setPendingPrompt] = useState<string>('');
   const [isOrderModalOpen, setIsOrderModalOpen] = useState(false);
   const [isFeedbackModalOpen, setIsFeedbackModalOpen] = useState(false);
+  const [isUpgradeModalOpen, setIsUpgradeModalOpen] = useState(false);
+  const [upgradeFeatureLabel, setUpgradeFeatureLabel] = useState('');
+
+  const openUpgradeModal = (featureLabel = '') => {
+    setUpgradeFeatureLabel(featureLabel);
+    setIsUpgradeModalOpen(true);
+  };
 
   const [currency, setCurrencyState] = useState<'USD' | 'PKR'>(() => {
     return (localStorage.getItem('zaynoor_currency') as 'USD' | 'PKR') || 'USD';
@@ -313,13 +330,68 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  const isPro = user.tier === 'Pro' || user.tier === 'Enterprise';
+
   const activatePlan = (tier: 'Free' | 'Pro' | 'Enterprise', bonusCredits: number) => {
     setUser((prev) => ({
       ...prev,
       tier,
-      credits: prev.credits + bonusCredits,
-      maxCredits: Math.max(prev.maxCredits, tier === 'Enterprise' ? 100000 : tier === 'Pro' ? 25000 : 1000),
+      credits: tier === 'Free' ? Math.max(prev.credits, 1000) : prev.credits + bonusCredits,
+      maxCredits: tier === 'Enterprise' ? 100000 : tier === 'Pro' ? 25000 : 1000,
     }));
+  };
+
+  const upgradeWithWallet = (
+    tier: 'Pro' | 'Enterprise',
+    priceUSD: number,
+    bonusCredits: number
+  ): { success: boolean; message: string } => {
+    if (wallet.availableBalance < priceUSD) {
+      return {
+        success: false,
+        message:
+          language === 'ur'
+            ? `والٹ میں کم بیلنس ہے ($${priceUSD} درکار، دستیاب $${wallet.availableBalance.toFixed(2)})۔ پہلے ڈپازٹ کریں یا مفت بونس حاصل کریں۔`
+            : `Insufficient wallet balance ($${priceUSD} required, $${wallet.availableBalance.toFixed(2)} available). Deposit funds or earn free rewards first.`,
+      };
+    }
+
+    const newTxn: Transaction = {
+      id: `TXN-${Math.floor(1000 + Math.random() * 9000)}`,
+      type: 'plan_upgrade',
+      amount: priceUSD,
+      status: 'completed',
+      method: `Zaynoor ${tier} Plan (Wallet Pay)`,
+      accountDetails: `Activated ${tier} Paid Tier (+${bonusCredits.toLocaleString()} credits)`,
+      date: new Date().toISOString().replace('T', ' ').substring(0, 16),
+      reference: `UPG-${Date.now().toString().slice(-4)}`,
+    };
+
+    setWallet((prev) => ({
+      ...prev,
+      availableBalance: Number((prev.availableBalance - priceUSD).toFixed(2)),
+    }));
+    setTransactions((prev) => [newTxn, ...prev]);
+    activatePlan(tier, bonusCredits);
+
+    fetch('/api/wallet/upgrade', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tier,
+        amountUSD: priceUSD,
+        userName: user.name,
+        userEmail: user.email,
+      }),
+    }).catch(() => {});
+
+    return {
+      success: true,
+      message:
+        language === 'ur'
+          ? `مبارک ہو! ${tier} پلان والٹ بیلنس سے فعال ہو گیا اور ${bonusCredits.toLocaleString()} کریڈٹس شامل ہو گئے۔`
+          : `Congratulations! ${tier} Paid Plan activated via Wallet and ${bonusCredits.toLocaleString()} credits added!`,
+    };
   };
 
   const updateAdSettings = (newSettings: Partial<AdSettings>) => {
@@ -510,8 +582,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         theme,
         toggleTheme,
         user,
+        isPro,
         useCredits,
         activatePlan,
+        upgradeWithWallet,
         adSettings,
         updateAdSettings,
         cookieConsent,
@@ -526,6 +600,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsOrderModalOpen,
         isFeedbackModalOpen,
         setIsFeedbackModalOpen,
+        isUpgradeModalOpen,
+        setIsUpgradeModalOpen,
+        upgradeFeatureLabel,
+        openUpgradeModal,
         wallet,
         transactions,
         addDeposit,
