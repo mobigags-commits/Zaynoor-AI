@@ -1,14 +1,74 @@
 import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import { GoogleGenAI, Type } from '@google/genai';
-import { db } from './server-db.ts';
+import { db, hashPassword, verifyPassword, sanitizeUser } from './server-db.ts';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+
+// Cryptographic signing secret (process.env with ephemeral fallback, never hardcoded)
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
+
+interface SessionPayload {
+  userId: string;
+  email: string;
+  role: 'admin' | 'user';
+  exp: number;
+}
+
+const signSessionToken = (payload: Omit<SessionPayload, 'exp'>): string => {
+  const full: SessionPayload = { ...payload, exp: Date.now() + TOKEN_TTL_MS };
+  const body = Buffer.from(JSON.stringify(full)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+};
+
+const verifySessionToken = (token: string): SessionPayload | null => {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 2) return null;
+    const [body, sig] = parts;
+    const expectedSig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf-8')) as SessionPayload;
+    if (!parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const getSessionFromRequest = (req: Request): SessionPayload | null => {
+  const auth = req.headers.authorization;
+  if (!auth || !auth.startsWith('Bearer ')) return null;
+  return verifySessionToken(auth.slice(7).trim());
+};
+
+const requireAuth = (req: Request, res: Response, next: NextFunction) => {
+  const session = getSessionFromRequest(req);
+  if (!session) {
+    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
+  }
+  (req as any).sessionUser = session;
+  next();
+};
+
+const requireAdmin = (req: Request, res: Response, next: NextFunction) => {
+  const session = getSessionFromRequest(req);
+  if (!session || session.role !== 'admin') {
+    return res.status(403).json({ error: 'Administrator access required.' });
+  }
+  (req as any).sessionUser = session;
+  next();
+};
 
 const escapeHtml = (str: unknown): string =>
   String(str ?? '')
@@ -27,6 +87,7 @@ const escapeKotlinString = (str: unknown): string =>
     .trim();
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '20mb' }));
@@ -40,22 +101,61 @@ app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
   next(err);
 });
 
-// Enterprise Security Headers Middleware
-app.use((_req: Request, res: Response, next) => {
+// HTTPS redirect in production & strict security headers
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const host = req.get('host') || '';
+  const isHttps = req.secure || req.get('x-forwarded-proto') === 'https';
+
+  if (process.env.NODE_ENV === 'production' && !isHttps && host && !host.includes('localhost') && !host.startsWith('127.0.0.1')) {
+    return res.redirect(301, `https://${host}${req.originalUrl}`);
+  }
+
+  if (isHttps) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.tailwindcss.com https://pagead2.googlesyndication.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' data: blob: https:; connect-src 'self' https: wss:;"
+  );
+
+  // Scoped CORS policy (never wildcard '*' on authenticated endpoints)
+  const origin = req.headers.origin;
+  if (origin) {
+    const extraOrigins = (process.env.CORS_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const isAllowed =
+      origin === process.env.APP_URL ||
+      origin === 'http://localhost:3000' ||
+      origin === 'http://127.0.0.1:3000' ||
+      extraOrigins.includes(origin) ||
+      /^https:\/\/[a-z0-9-]+\.(asia-east1\.run\.app|run\.app|vercel\.app)$/i.test(origin);
+
+    if (isAllowed) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    }
+  }
+
+  if (req.method === 'OPTIONS') {
+    return res.status(204).end();
+  }
   next();
 });
 
 // Lightweight In-Memory Sliding-Window Rate Limiter for /api/* routes
 const rateLimitMap = new Map<string, { count: number; resetTime: number }>();
-const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
-const MAX_REQUESTS_PER_WINDOW = 120; // 120 requests/min per IP
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
 
 app.use('/api', (req: Request, res: Response, next) => {
+  const maxPerMinute = db.getPlatformSettings().rateLimitPerMinute || 120;
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
   const record = rateLimitMap.get(ip);
@@ -65,7 +165,7 @@ app.use('/api', (req: Request, res: Response, next) => {
     return next();
   }
 
-  if (record.count >= MAX_REQUESTS_PER_WINDOW) {
+  if (record.count >= maxPerMinute) {
     return res.status(429).json({
       error: 'Too Many Requests',
       message: 'Rate limit exceeded. Please wait a minute before sending more requests.',
@@ -77,7 +177,6 @@ app.use('/api', (req: Request, res: Response, next) => {
   next();
 });
 
-// Clean up stale rate limit entries every 5 minutes
 setInterval(() => {
   const now = Date.now();
   for (const [ip, record] of rateLimitMap.entries()) {
@@ -87,12 +186,23 @@ setInterval(() => {
   }
 }, 5 * 60 * 1000);
 
-// Initialize Google Gen AI client if key exists
+// Initialize Google Gen AI clients if key exists
 let aiClient: GoogleGenAI | null = null;
+let ttsAi: GoogleGenAI | null = null;
 if (process.env.GEMINI_API_KEY) {
   try {
     aiClient = new GoogleGenAI({
       apiKey: process.env.GEMINI_API_KEY,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+    // TTS requires apiVersion: "v1beta" for speechMetadata & speechConfig
+    ttsAi = new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY,
+      apiVersion: 'v1beta',
       httpOptions: {
         headers: {
           'User-Agent': 'aistudio-build',
@@ -148,48 +258,174 @@ const vercelDeployments = new Map<string, VercelDeployment>();
 
 // 1. Health check & configuration
 app.get('/api/health', (_req: Request, res: Response) => {
+  const settings = db.getPlatformSettings();
   res.json({
     status: 'ok',
     service: 'Zaynoor AI Premium API',
     hasApiKey: !!process.env.GEMINI_API_KEY,
-    availableModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    availableModels: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3.8-flash-lite-tts', 'gemini-3.5-transcribe'],
+    defaultLanguage: settings.defaultLanguage,
+    database: 'Persistent Store Active',
     time: new Date().toISOString(),
   });
 });
 
-// 2. Chat endpoint (Gemini with contextual history)
-app.post('/api/chat', async (req: Request, res: Response) => {
-  const { messages, model = 'gemini-4-hydrogen', systemInstruction, tier = 'Free' } = req.body;
+const detectTextLanguage = (text: string): { code: string; name: string; rtl: boolean } => {
+  const s = text.trim();
+  if (/[\u0600-\u06FF]/.test(s)) {
+    if (/[\u0679\u067E\u0686\u0688\u0691\u0698\u06BA\u06BE\u06C1\u06D2]/.test(s)) {
+      return { code: 'ur', name: 'Urdu', rtl: true };
+    }
+    if (/[\u067C\u0681\u0685\u069A\u06AB\u06BC\u06CD\u06D0]/.test(s)) {
+      return { code: 'ps', name: 'Pashto', rtl: true };
+    }
+    return { code: 'ar', name: 'Arabic', rtl: true };
+  }
+  if (/[\u0900-\u097F]/.test(s)) return { code: 'hi', name: 'Hindi', rtl: false };
+  if (/[\u0980-\u09FF]/.test(s)) return { code: 'bn', name: 'Bengali', rtl: false };
+  if (/[\u4E00-\u9FFF]/.test(s)) return { code: 'zh', name: 'Chinese', rtl: false };
+  if (/[\u3040-\u30FF]/.test(s)) return { code: 'ja', name: 'Japanese', rtl: false };
+  if (/[\uAC00-\uD7AF]/.test(s)) return { code: 'ko', name: 'Korean', rtl: false };
+  if (/[\u0400-\u04FF]/.test(s)) return { code: 'ru', name: 'Russian', rtl: false };
 
-  if (!messages || !Array.isArray(messages)) {
+  const romanUrduHints = /\b(kya|kaise|kaisay|hain|hai|hoon|aap|tum|mera|meri|karna|karo|batao|banao|bhai|shukriya|acha|theek|nahi|kyun|kahan|kitna|mujhe|hum|salam|assalam)\b/i;
+  if (romanUrduHints.test(s)) {
+    return { code: 'roman-ur', name: 'Roman Urdu', rtl: false };
+  }
+  return { code: 'en', name: 'English', rtl: false };
+};
+
+// 2. Chat endpoint (Multilingual Gemini with contextual history, attachment Q&A & honest fallback)
+app.post('/api/chat', async (req: Request, res: Response) => {
+  const start = Date.now();
+  const {
+    messages,
+    model = 'gemini-4-hydrogen',
+    systemInstruction,
+    tier = 'Free',
+    language = 'auto',
+    attachment,
+    useWebSearch = false,
+  } = req.body;
+
+  if (!messages || !Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: 'Messages array is required' });
   }
 
+  const lastUserMsg = String(messages[messages.length - 1]?.content || '');
+  const detected = detectTextLanguage(lastUserMsg);
+  const targetLanguage = language === 'auto' ? detected.code : language;
+
+  const settings = db.getPlatformSettings();
   const activeModel =
-    model === 'gemini-3.5-flash-lite' || tier === 'Free'
-      ? model === 'gemini-4-hydrogen'
-        ? 'gemini-4-hydrogen'
-        : 'gemini-3.5-flash-lite'
+    model === 'gemini-3.5-flash-lite' || (tier === 'Free' && model !== 'gemini-4-hydrogen')
+      ? 'gemini-3.5-flash-lite'
       : 'gemini-4-hydrogen';
 
-  // If Gemini API is available
+  const languageDirective =
+    targetLanguage === 'ur'
+      ? 'Respond in clear, natural Urdu script (اردو).'
+      : targetLanguage === 'roman-ur'
+      ? 'Respond in clear, natural Roman Urdu (Urdu written in Latin script, e.g., "Aap ki madad karne ke liye hazir hoon").'
+      : targetLanguage === 'auto'
+      ? `Respond in the exact same language and script as the user (${detected.name}).`
+      : `Respond in language code "${targetLanguage}" naturally and idiomatically.`;
+
+  const combinedSystemInstruction = [
+    'You are Zaynoor AI, a helpful, accurate multilingual voice and knowledge assistant.',
+    languageDirective,
+    'Keep spoken answers clear, structured, and natural when read aloud.',
+    'Honesty rule: If you do not know an answer or lack verified information, state that honestly rather than guessing.',
+    systemInstruction || '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   if (aiClient && process.env.GEMINI_API_KEY) {
     try {
-      const contents = messages.map((m: { role: string; content: string }) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
-      }));
-
-      const response = await aiClient.models.generateContent({
-        model: activeModel,
-        contents,
-        config: systemInstruction ? { systemInstruction } : undefined,
+      const contents = messages.map((m: { role: string; content: string }, idx: number) => {
+        const isLastUser = idx === messages.length - 1 && m.role === 'user';
+        const parts: any[] = [{ text: String(m.content || '') }];
+        if (isLastUser && attachment && attachment.data) {
+          if (attachment.mimeType && String(attachment.mimeType).startsWith('image/')) {
+            parts.unshift({
+              inlineData: {
+                mimeType: attachment.mimeType,
+                data: String(attachment.data),
+              },
+            });
+          } else if (attachment.textContent) {
+            parts.push({
+              text: `\n\n[Attached Document: ${attachment.name || 'document'}]\n${String(attachment.textContent).slice(0, 15000)}`,
+            });
+          }
+        }
+        return {
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts,
+        };
       });
 
-      const reply = response.text || 'No response generated.';
-      return res.json({ role: 'assistant', content: reply, model: activeModel, tier });
+      const runChat = async (targetModel: string) =>
+        aiClient!.models.generateContent({
+          model: targetModel,
+          contents,
+          config: {
+            systemInstruction: combinedSystemInstruction,
+            ...(useWebSearch || settings.enableWebSearchGrounding
+              ? { tools: [{ googleSearch: {} }] }
+              : {}),
+          },
+        });
+
+      let response;
+      let usedModel = activeModel;
+      try {
+        response = await runChat(activeModel);
+      } catch (primaryErr: any) {
+        if (settings.fallbackTextModel && settings.fallbackTextModel !== activeModel) {
+          usedModel = settings.fallbackTextModel;
+          response = await runChat(usedModel);
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      const reply = response.text || 'I could not generate a response for that input.';
+      const latencyMs = Date.now() - start;
+      const tokensEstimated = Math.ceil((lastUserMsg.length + reply.length) / 4);
+
+      db.recordApiCall({
+        endpoint: '/api/chat',
+        method: 'POST',
+        statusCode: 200,
+        latencyMs,
+        model: usedModel,
+        language: targetLanguage,
+        tokensEstimated,
+      });
+
+      return res.json({
+        role: 'assistant',
+        content: reply,
+        model: usedModel,
+        tier,
+        detectedLanguage: detected,
+        targetLanguage,
+        latencyMs,
+      });
     } catch (error: any) {
+      const latencyMs = Date.now() - start;
       console.error('Gemini Chat error:', error);
+      db.recordApiCall({
+        endpoint: '/api/chat',
+        method: 'POST',
+        statusCode: 502,
+        latencyMs,
+        model: activeModel,
+        language: targetLanguage,
+        error: error?.message || 'Upstream Gemini API error',
+      });
       return res.status(502).json({
         error: error.message || 'Upstream Gemini API error',
         model: activeModel,
@@ -197,13 +433,19 @@ app.post('/api/chat', async (req: Request, res: Response) => {
     }
   }
 
-  // Graceful fallback response when API key is missing
-  const lastUserMsg = messages[messages.length - 1]?.content || '';
-  return res.json({
-    role: 'assistant',
-    content: `[Zaynoor AI Demo Engine • ${tier} Mode]: Received prompt: "${lastUserMsg.slice(0, 120)}".\n\nConfigure GEMINI_API_KEY in project settings to enable live Gemini responses. All local tools, Pix Studio, website builders, and wallet workflows remain active.`,
-    model: 'zaynoor-local-engine',
-    tier,
+  db.recordApiCall({
+    endpoint: '/api/chat',
+    method: 'POST',
+    statusCode: 503,
+    latencyMs: Date.now() - start,
+    model: activeModel,
+    error: 'GEMINI_API_KEY not configured on server',
+  });
+
+  return res.status(503).json({
+    error: 'GEMINI_API_KEY is not configured on the server. Configure it in Settings > Secrets to enable live Gemini responses.',
+    missingKey: true,
+    detectedLanguage: detected,
   });
 });
 
@@ -786,7 +1028,7 @@ app.get('/api/vercel/deployments', (_req: Request, res: Response) => {
 });
 
 // 8. Real-Time System Metrics & Telemetry
-app.get('/api/system/metrics', (_req: Request, res: Response) => {
+app.get('/api/system/metrics', (req: Request, res: Response) => {
   const memory = process.memoryUsage();
   res.json({
     status: 'HEALTHY',
@@ -801,70 +1043,292 @@ app.get('/api/system/metrics', (_req: Request, res: Response) => {
       heapTotalMb: Math.round(memory.heapTotal / 1024 / 1024),
       heapUsedMb: Math.round(memory.heapUsed / 1024 / 1024),
     },
-    tlsStatus: 'TLS 1.3 Active',
+    tlsStatus: req.secure || req.get('x-forwarded-proto') === 'https' ? 'HTTPS / TLS Active' : 'Local HTTP (TLS via Proxy in Production)',
     activeConnections: 1,
-    latencyBenchmarkMs: 8.4,
+    latencyBenchmarkMs: db.getApiUsage().totalRequests
+      ? Number((db.getApiUsage().totalLatencyMs / db.getApiUsage().totalRequests).toFixed(1))
+      : 0,
     dbStats: db.getStats(),
+    apiUsage: db.getApiUsage(),
   });
 });
 
-// ================= PERMANENT DATABASE: AUTH & USERS =================
-app.post('/api/auth/login', (req: Request, res: Response) => {
-  const { email, password } = req.body;
-  if (!email) {
-    return res.status(400).json({ error: 'Email is required' });
-  }
+// ================= PERMANENT DATABASE: AUTH, RBAC & USER ACCOUNTS =================
+app.get('/api/auth/admin-status', (_req: Request, res: Response) => {
+  const hasEnvPasscode = Boolean(process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0);
+  const hasBootstrapped = db.hasBootstrappedAdmin();
+  res.json({
+    configured: hasEnvPasscode || hasBootstrapped,
+    mode: hasEnvPasscode ? 'env' : hasBootstrapped ? 'bootstrapped' : 'setup_required',
+  });
+});
 
-  const existing = db.getUserByEmail(email);
-  if (!existing) {
-    // Demo auto-registration for valid user experience
-    const newUser = db.createUser({
-      name: email.split('@')[0].replace(/[._]/g, ' '),
-      email,
-      passwordHash: password || 'defaultpass',
-      role: email.includes('admin') || email.includes('architect') ? 'admin' : 'user',
-      tier: 'Pro',
-      credits: 2500,
-      avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
-      referralCode: `ZAYN-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+app.post('/api/auth/admin-bootstrap', (req: Request, res: Response) => {
+  const { passcode, email } = req.body;
+  if (process.env.ADMIN_PASSCODE && process.env.ADMIN_PASSCODE.trim().length > 0) {
+    return res.status(409).json({ error: 'Admin passcode is managed via server environment configuration.' });
+  }
+  if (db.hasBootstrappedAdmin()) {
+    return res.status(409).json({ error: 'Admin passcode has already been claimed. Please sign in.' });
+  }
+  if (!passcode || String(passcode).trim().length < 6) {
+    return res.status(400).json({ error: 'Choose an admin passcode of at least 6 characters.' });
+  }
+  const hashed = hashPassword(String(passcode).trim());
+  db.setBootstrappedAdminHash(hashed);
+
+  let adminUser = db.getUserByEmail(email || 'architect@zaynoor.ai');
+  if (!adminUser) {
+    adminUser = db.createUser({
+      name: 'Zaynoor Architect',
+      email: email || 'architect@zaynoor.ai',
+      passwordHash: hashed,
+      role: 'admin',
+      tier: 'Enterprise',
+      credits: 9850,
+      avatar: '/icon-192.svg',
+      referralCode: 'ZAYNOOR-PRO',
+      emailVerified: true,
     });
-    return res.json({ success: true, user: newUser, token: `zntok_${Date.now()}` });
+  } else {
+    db.updateUser(adminUser.id, { passwordHash: hashed, role: 'admin', emailVerified: true });
   }
 
-  res.json({ success: true, user: existing, token: `zntok_${Date.now()}` });
+  const token = signSessionToken({ userId: adminUser.id, email: adminUser.email, role: 'admin' });
+  db.logAction('ADMIN_BOOTSTRAPPED', adminUser.email, 'Administrator credential securely hashed and claimed.');
+  res.json({ success: true, user: sanitizeUser(adminUser), token });
+});
+
+app.post('/api/auth/admin-login', (req: Request, res: Response) => {
+  const { passcode, email } = req.body;
+  if (!passcode) {
+    return res.status(400).json({ error: 'Admin passcode is required.' });
+  }
+
+  const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+  let valid = false;
+  if (envPasscode) {
+    valid = String(passcode) === envPasscode;
+  } else if (db.hasBootstrappedAdmin()) {
+    valid = db.verifyBootstrappedAdmin(String(passcode));
+  } else {
+    return res.status(412).json({ error: 'Admin passcode not set yet. Complete first-run setup.' });
+  }
+
+  if (!valid) {
+    db.logAction('ADMIN_LOGIN_FAILED', email || 'unknown', 'Invalid admin passcode attempt', 'warn');
+    return res.status(401).json({ error: 'Invalid administrator passcode.' });
+  }
+
+  const adminUser =
+    (email ? db.getUserByEmail(email) : undefined) ||
+    db.getUserByEmail('architect@zaynoor.ai');
+
+  if (!adminUser) {
+    return res.status(404).json({ error: 'Admin profile missing.' });
+  }
+
+  const token = signSessionToken({ userId: adminUser.id, email: adminUser.email, role: 'admin' });
+  db.logAction('ADMIN_LOGIN', adminUser.email, 'Admin unlocked protected management session.');
+  res.json({ success: true, user: sanitizeUser(adminUser), token });
 });
 
 app.post('/api/auth/register', (req: Request, res: Response) => {
   const { name, email, password, referralCode } = req.body;
-  if (!name || !email) {
-    return res.status(400).json({ error: 'Name and email are required.' });
+  if (!name || !email || !password || String(password).length < 6) {
+    return res.status(400).json({ error: 'Name, email, and a password of at least 6 characters are required.' });
   }
 
-  const existing = db.getUserByEmail(email);
+  const existing = db.getUserByEmail(String(email).trim());
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
 
+  const verificationCode = String(Math.floor(100000 + Math.random() * 900000));
   const newUser = db.createUser({
-    name,
-    email,
-    passwordHash: password || 'user123',
-    role: email.includes('admin') ? 'admin' : 'user',
-    tier: 'Pro',
+    name: String(name).trim(),
+    email: String(email).trim().toLowerCase(),
+    passwordHash: hashPassword(String(password)),
+    role: 'user',
+    tier: 'Free',
     credits: 1000,
-    avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
+    avatar: '/icon-192.svg',
     referralCode: referralCode || `ZN-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+    emailVerified: false,
+    verificationCode,
   });
 
-  res.json({ success: true, user: newUser, token: `zntok_${Date.now()}` });
+  const token = signSessionToken({ userId: newUser.id, email: newUser.email, role: newUser.role });
+  res.json({
+    success: true,
+    user: sanitizeUser(newUser),
+    token,
+    verificationNotice: `Verification code generated (SMTP not configured): ${verificationCode}`,
+  });
 });
 
-app.get('/api/admin/users', (_req: Request, res: Response) => {
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const { email, password } = req.body;
+  if (!email || !password) {
+    return res.status(400).json({ error: 'Email and password are required.' });
+  }
+
+  const existing = db.getUserByEmail(String(email).trim());
+  if (!existing) {
+    return res.status(401).json({ error: 'Invalid email or password.' });
+  }
+
+  // Support first-time password set ONLY for non-admin accounts; admins must bootstrap via admin-bootstrap
+  if (!existing.passwordHash) {
+    if (existing.role === 'admin') {
+      return res.status(403).json({ error: 'Admin account requires Admin Console setup or passcode sign-in.' });
+    }
+    db.updateUser(existing.id, { passwordHash: hashPassword(String(password)) });
+  } else if (!verifyPassword(String(password), existing.passwordHash)) {
+    db.logAction('LOGIN_FAILED', existing.email, 'Incorrect password provided', 'warn');
+    return res.status(401).json({ error: 'Invalid email or password.' });
+  } else if (!existing.passwordHash.startsWith('scrypt:')) {
+    db.updateUser(existing.id, { passwordHash: hashPassword(String(password)) });
+  }
+
+  const token = signSessionToken({ userId: existing.id, email: existing.email, role: existing.role });
+  db.logAction('USER_LOGIN', existing.email, `Signed in as ${existing.role}`);
+  res.json({ success: true, user: sanitizeUser(existing), token });
+});
+
+app.get('/api/auth/me', requireAuth, (req: Request, res: Response) => {
+  const session = (req as any).sessionUser as SessionPayload;
+  const user = db.getUserById(session.userId);
+  if (!user) return res.status(404).json({ error: 'Account not found.' });
+  res.json({ user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/verify-email', requireAuth, (req: Request, res: Response) => {
+  const session = (req as any).sessionUser as SessionPayload;
+  const { code } = req.body;
+  const user = db.getUserById(session.userId);
+  if (!user) return res.status(404).json({ error: 'Account not found.' });
+  if (user.emailVerified) return res.json({ success: true, user: sanitizeUser(user), message: 'Email already verified.' });
+  if (!code || String(code).trim() !== user.verificationCode) {
+    return res.status(400).json({ error: 'Invalid verification code.' });
+  }
+  const updated = db.updateUser(user.id, { emailVerified: true, verificationCode: undefined });
+  res.json({ success: true, user: updated ? sanitizeUser(updated) : sanitizeUser(user), message: 'Email verified successfully!' });
+});
+
+app.post('/api/auth/request-reset', (req: Request, res: Response) => {
+  const { email } = req.body;
+  if (!email) return res.status(400).json({ error: 'Email is required.' });
+  const user = db.getUserByEmail(String(email).trim());
+  if (!user) {
+    return res.json({ success: true, message: 'If an account matches this email, reset instructions were generated.' });
+  }
+  const resetToken = crypto.randomBytes(4).toString('hex').toUpperCase();
+  const expires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+  db.updateUser(user.id, { resetToken, resetTokenExpiresAt: expires });
+  db.logAction('PASSWORD_RESET_REQUESTED', user.email, 'Generated 15-min password reset code');
+  res.json({
+    success: true,
+    message: 'Reset code generated (SMTP not configured on server).',
+    previewResetCode: resetToken,
+  });
+});
+
+app.post('/api/auth/confirm-reset', (req: Request, res: Response) => {
+  const { email, code, newPassword } = req.body;
+  if (!email || !code || !newPassword || String(newPassword).length < 6) {
+    return res.status(400).json({ error: 'Email, reset code, and a 6+ character password are required.' });
+  }
+  const user = db.getUserByEmail(String(email).trim());
+  if (!user || !user.resetToken || user.resetToken !== String(code).trim().toUpperCase()) {
+    return res.status(400).json({ error: 'Invalid reset code.' });
+  }
+  if (user.resetTokenExpiresAt && Date.now() > Date.parse(user.resetTokenExpiresAt)) {
+    return res.status(400).json({ error: 'Reset code has expired.' });
+  }
+  db.updateUser(user.id, {
+    passwordHash: hashPassword(String(newPassword)),
+    resetToken: undefined,
+    resetTokenExpiresAt: undefined,
+  });
+  res.json({ success: true, message: 'Password reset complete. You can now sign in.' });
+});
+
+app.post('/api/auth/change-password', requireAuth, (req: Request, res: Response) => {
+  const session = (req as any).sessionUser as SessionPayload;
+  const { currentPassword, newPassword } = req.body;
+  if (!newPassword || String(newPassword).length < 8) {
+    return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+  }
+  const user = db.getUserById(session.userId);
+  if (!user) return res.status(404).json({ error: 'Account not found.' });
+  if (user.passwordHash && !verifyPassword(String(currentPassword || ''), user.passwordHash)) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+  db.updateUser(user.id, { passwordHash: hashPassword(String(newPassword)) });
+  res.json({ success: true, message: 'Password updated cleanly using scrypt hashing.' });
+});
+
+app.delete('/api/auth/account', requireAuth, (req: Request, res: Response) => {
+  const session = (req as any).sessionUser as SessionPayload;
+  if (session.role === 'admin') {
+    return res.status(400).json({ error: 'Primary administrator account cannot be self-deleted.' });
+  }
+  db.deleteUser(session.userId);
+  res.json({ success: true, message: 'Account and associated access removed.' });
+});
+
+app.post('/api/auth/logout', (_req: Request, res: Response) => {
+  res.json({ success: true });
+});
+
+// ================= CONVERSATIONS & USER PREFERENCES =================
+app.get('/api/conversations', (req: Request, res: Response) => {
+  const session = getSessionFromRequest(req);
+  const userId = session?.userId || String(req.query.userId || 'guest');
+  res.json({ conversations: db.getConversations(userId) });
+});
+
+app.post('/api/conversations', (req: Request, res: Response) => {
+  const session = getSessionFromRequest(req);
+  const { id, title, language = 'auto', model = 'gemini-3.5-flash-lite', messages = [], userId } = req.body;
+  const ownerId = session?.userId || userId || 'guest';
+  const saved = db.saveConversation({
+    id,
+    userId: ownerId,
+    title: String(title || 'Voice Conversation').slice(0, 80),
+    language,
+    model,
+    messages: Array.isArray(messages) ? messages.slice(-60) : [],
+  });
+  res.json({ success: true, conversation: saved });
+});
+
+app.delete('/api/conversations/:id', (req: Request, res: Response) => {
+  const ok = db.deleteConversation(req.params.id);
+  res.json({ success: ok });
+});
+
+app.get('/api/user/preferences', (req: Request, res: Response) => {
+  const session = getSessionFromRequest(req);
+  const userId = session?.userId || String(req.query.userId || 'guest');
+  res.json({ preferences: db.getUserPreferences(userId) });
+});
+
+app.post('/api/user/preferences', (req: Request, res: Response) => {
+  const session = getSessionFromRequest(req);
+  const userId = session?.userId || req.body.userId || 'guest';
+  const updated = db.saveUserPreferences(userId, req.body);
+  res.json({ success: true, preferences: updated });
+});
+
+// ================= ADMIN PROTECTED CRUD ROUTES =================
+app.get('/api/admin/users', requireAdmin, (_req: Request, res: Response) => {
   res.json({ users: db.getUsers() });
 });
 
-app.post('/api/admin/users', (req: Request, res: Response) => {
-  const { name, email, role, tier, credits } = req.body;
+app.post('/api/admin/users', requireAdmin, (req: Request, res: Response) => {
+  const { name, email, role, tier, credits, password } = req.body;
   if (!name || !email) {
     return res.status(400).json({ error: 'Name and email are required.' });
   }
@@ -872,30 +1336,32 @@ app.post('/api/admin/users', (req: Request, res: Response) => {
   const user = db.createUser({
     name,
     email,
-    passwordHash: 'temp123',
+    passwordHash: hashPassword(String(password || crypto.randomBytes(12).toString('hex'))),
     role: role || 'user',
     tier: tier || 'Pro',
     credits: Number(credits) || 1000,
-    avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80',
+    avatar: '/icon-192.svg',
     referralCode: `REF-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+    emailVerified: true,
   });
 
-  res.json({ success: true, user });
+  res.json({ success: true, user: sanitizeUser(user) });
 });
 
-app.patch('/api/admin/users/:id', (req: Request, res: Response) => {
-  const updated = db.updateUser(req.params.id, req.body);
+app.patch('/api/admin/users/:id', requireAdmin, (req: Request, res: Response) => {
+  const { passwordHash: _blocked, ...safeUpdates } = req.body;
+  const updated = db.updateUser(req.params.id, safeUpdates);
   if (!updated) return res.status(404).json({ error: 'User not found' });
-  res.json({ success: true, user: updated });
+  res.json({ success: true, user: sanitizeUser(updated) });
 });
 
-app.delete('/api/admin/users/:id', (req: Request, res: Response) => {
+app.delete('/api/admin/users/:id', requireAdmin, (req: Request, res: Response) => {
   const success = db.deleteUser(req.params.id);
   if (!success) return res.status(404).json({ error: 'User not found' });
   res.json({ success: true, message: 'User deleted from permanent database.' });
 });
 
-app.get('/api/admin/users/export', (_req: Request, res: Response) => {
+app.get('/api/admin/users/export', requireAdmin, (_req: Request, res: Response) => {
   const users = db.getUsers();
   const header = 'ID,Name,Email,Role,Tier,Credits,ReferralCode,CreatedAt\n';
   const rows = users
@@ -932,26 +1398,26 @@ app.post('/api/contact', (req: Request, res: Response) => {
   });
 });
 
-app.get('/api/admin/contacts', (req: Request, res: Response) => {
+app.get('/api/admin/contacts', requireAdmin, (req: Request, res: Response) => {
   const status = req.query.status as string;
   const search = req.query.search as string;
   const contacts = db.getContacts({ status, search });
   res.json({ contacts, total: contacts.length });
 });
 
-app.patch('/api/admin/contacts/:id', (req: Request, res: Response) => {
+app.patch('/api/admin/contacts/:id', requireAdmin, (req: Request, res: Response) => {
   const updated = db.updateContact(req.params.id, req.body);
   if (!updated) return res.status(404).json({ error: 'Contact ticket not found' });
   res.json({ success: true, contact: updated });
 });
 
-app.delete('/api/admin/contacts/:id', (req: Request, res: Response) => {
+app.delete('/api/admin/contacts/:id', requireAdmin, (req: Request, res: Response) => {
   const success = db.deleteContact(req.params.id);
   if (!success) return res.status(404).json({ error: 'Contact ticket not found' });
   res.json({ success: true, message: 'Contact ticket permanently removed from database.' });
 });
 
-app.get('/api/admin/contacts/export', (_req: Request, res: Response) => {
+app.get('/api/admin/contacts/export', requireAdmin, (_req: Request, res: Response) => {
   const contacts = db.getContacts();
   const header = 'ID,Name,Email,Subject,Status,CreatedAt,Message\n';
   const rows = contacts
@@ -989,23 +1455,23 @@ app.post('/api/orders', (req: Request, res: Response) => {
   });
 });
 
-app.get('/api/admin/orders', (_req: Request, res: Response) => {
+app.get('/api/admin/orders', requireAdmin, (_req: Request, res: Response) => {
   res.json({ orders: db.getOrders() });
 });
 
-app.patch('/api/admin/orders/:id', (req: Request, res: Response) => {
+app.patch('/api/admin/orders/:id', requireAdmin, (req: Request, res: Response) => {
   const updated = db.updateOrder(req.params.id, req.body);
   if (!updated) return res.status(404).json({ error: 'Order not found' });
   res.json({ success: true, order: updated });
 });
 
-app.delete('/api/admin/orders/:id', (req: Request, res: Response) => {
+app.delete('/api/admin/orders/:id', requireAdmin, (req: Request, res: Response) => {
   const success = db.deleteOrder(req.params.id);
   if (!success) return res.status(404).json({ error: 'Order not found' });
   res.json({ success: true, message: 'Order permanently deleted.' });
 });
 
-app.get('/api/admin/orders/export', (_req: Request, res: Response) => {
+app.get('/api/admin/orders/export', requireAdmin, (_req: Request, res: Response) => {
   const orders = db.getOrders();
   const header = 'ID,CustomerName,Email,ProjectType,Budget,Status,CreatedAt,Details\n';
   const rows = orders
@@ -1021,6 +1487,20 @@ app.get('/api/admin/orders/export', (_req: Request, res: Response) => {
 });
 
 // ================= PERMANENT DATABASE: WALLET TRANSACTIONS =================
+app.get('/api/wallet/transactions', (_req: Request, res: Response) => {
+  const txs = db.getWalletTransactions().map((t) => ({
+    id: t.id,
+    type: t.type,
+    amount: t.amount,
+    status: t.status,
+    method: t.method,
+    reference: t.reference,
+    date: t.date,
+    createdAt: t.createdAt,
+  }));
+  res.json({ transactions: txs });
+});
+
 app.post('/api/wallet/deposit', (req: Request, res: Response) => {
   const { amount, method, senderAccount, transactionId, notes } = req.body;
 
@@ -1093,7 +1573,7 @@ app.post('/api/wallet/upgrade', (req: Request, res: Response) => {
     userId: 'usr_current',
     userName: userName || 'Account Holder',
     userEmail: userEmail || 'user@zaynoor.ai',
-    type: 'deposit',
+    type: 'plan_upgrade',
     amount,
     status: 'completed',
     method: `ZAYNOOR ${String(tier).toUpperCase()} PLAN`,
@@ -1112,11 +1592,11 @@ app.post('/api/wallet/upgrade', (req: Request, res: Response) => {
   });
 });
 
-app.get('/api/admin/wallet/transactions', (_req: Request, res: Response) => {
+app.get('/api/admin/wallet/transactions', requireAdmin, (_req: Request, res: Response) => {
   res.json({ transactions: db.getWalletTransactions() });
 });
 
-app.patch('/api/admin/wallet/transactions/:id', (req: Request, res: Response) => {
+app.patch('/api/admin/wallet/transactions/:id', requireAdmin, (req: Request, res: Response) => {
   const { status } = req.body;
   if (!status || !['completed', 'pending', 'rejected'].includes(status)) {
     return res.status(400).json({ error: 'Valid status (completed, pending, rejected) required.' });
@@ -1126,13 +1606,13 @@ app.patch('/api/admin/wallet/transactions/:id', (req: Request, res: Response) =>
   res.json({ success: true, transaction: updated });
 });
 
-app.delete('/api/admin/wallet/transactions/:id', (req: Request, res: Response) => {
+app.delete('/api/admin/wallet/transactions/:id', requireAdmin, (req: Request, res: Response) => {
   const success = db.deleteTransaction(req.params.id);
   if (!success) return res.status(404).json({ error: 'Transaction not found' });
   res.json({ success: true, message: 'Transaction removed from ledger.' });
 });
 
-app.get('/api/admin/wallet/export', (_req: Request, res: Response) => {
+app.get('/api/admin/wallet/export', requireAdmin, (_req: Request, res: Response) => {
   const txs = db.getWalletTransactions();
   const header = 'ID,Type,Amount,Status,Method,Reference,AccountDetails,Date\n';
   const rows = txs
@@ -1186,22 +1666,106 @@ app.post('/api/feedback', (req: Request, res: Response) => {
   res.json({ success: true, feedback: fb, message: 'Thank you! Your feedback has been stored permanently.' });
 });
 
-app.get('/api/admin/feedback', (_req: Request, res: Response) => {
+app.get('/api/admin/feedback', requireAdmin, (_req: Request, res: Response) => {
   res.json({ feedback: db.getFeedback() });
 });
 
-app.delete('/api/admin/feedback/:id', (req: Request, res: Response) => {
+app.delete('/api/admin/feedback/:id', requireAdmin, (req: Request, res: Response) => {
   const success = db.deleteFeedback(req.params.id);
   if (!success) return res.status(404).json({ error: 'Feedback not found' });
   res.json({ success: true, message: 'Feedback record removed.' });
 });
 
-// ================= AUDIT LOGS & AI CONNECTION TEST =================
-app.get('/api/admin/logs', (_req: Request, res: Response) => {
-  res.json({ logs: db.getAuditLogs() });
+// ================= ADMIN AUDIT LOGS, API STATUS, SETTINGS & BACKUP =================
+app.get('/api/admin/logs', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ logs: db.getAuditLogs(), apiLogs: db.getApiUsage().recentApiLogs });
 });
 
-app.post('/api/admin/test-ai-connection', async (_req: Request, res: Response) => {
+app.get('/api/admin/api-status', requireAdmin, (_req: Request, res: Response) => {
+  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY);
+  const settings = db.getPlatformSettings();
+  const usage = db.getApiUsage();
+
+  res.json({
+    services: [
+      {
+        id: 'gemini-text',
+        name: 'Google Gemini Chat & Reasoning API',
+        configured: hasGeminiKey,
+        status: hasGeminiKey ? 'Connected' : 'Missing GEMINI_API_KEY',
+        models: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+      },
+      {
+        id: 'gemini-tts',
+        name: 'Gemini Neural Text-to-Speech (v1beta)',
+        configured: hasGeminiKey && Boolean(ttsAi),
+        status: hasGeminiKey ? 'Connected (audio/wav)' : 'Missing GEMINI_API_KEY',
+        models: ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'],
+      },
+      {
+        id: 'gemini-stt',
+        name: 'Gemini Audio Transcription (STT)',
+        configured: hasGeminiKey,
+        status: hasGeminiKey ? 'Connected' : 'Missing GEMINI_API_KEY',
+        models: ['gemini-3.5-transcribe'],
+      },
+      {
+        id: 'translation',
+        name: 'Multilingual Translation & Language Detection',
+        configured: hasGeminiKey,
+        status: hasGeminiKey ? 'Connected (24+ Languages + Roman Urdu)' : 'Script Detector Only (Needs GEMINI_API_KEY for neural translation)',
+        models: ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'],
+      },
+      {
+        id: 'database',
+        name: 'Persistent Application Store & Auth',
+        configured: true,
+        status: 'Connected (Disk-Backed JSON + Scrypt Auth)',
+        models: ['zaynoor-db-v3'],
+      },
+    ],
+    settings,
+    usage,
+    envChecklist: {
+      GEMINI_API_KEY: hasGeminiKey,
+      APP_URL: Boolean(process.env.APP_URL),
+      ADMIN_PASSCODE: Boolean(process.env.ADMIN_PASSCODE),
+      SESSION_SECRET: Boolean(process.env.SESSION_SECRET),
+    },
+  });
+});
+
+app.get('/api/admin/settings', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ settings: db.getPlatformSettings() });
+});
+
+app.patch('/api/admin/settings', requireAdmin, (req: Request, res: Response) => {
+  const allowedKeys = [
+    'defaultTextModel',
+    'fallbackTextModel',
+    'ttsModel',
+    'sttModel',
+    'defaultLanguage',
+    'rateLimitPerMinute',
+    'enableWebSearchGrounding',
+    'announcement',
+  ];
+  const updates: Record<string, any> = {};
+  for (const k of allowedKeys) {
+    if (req.body[k] !== undefined) updates[k] = req.body[k];
+  }
+  const updated = db.updatePlatformSettings(updates);
+  res.json({ success: true, settings: updated });
+});
+
+app.get('/api/admin/backup', requireAdmin, (_req: Request, res: Response) => {
+  const backup = db.exportBackup();
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Content-Disposition', `attachment; filename="zaynoor-backup-${Date.now()}.json"`);
+  res.send(JSON.stringify(backup, null, 2));
+});
+
+app.post('/api/admin/test-ai-connection', requireAdmin, async (_req: Request, res: Response) => {
   const start = Date.now();
   if (aiClient && process.env.GEMINI_API_KEY) {
     try {
@@ -1210,6 +1774,13 @@ app.post('/api/admin/test-ai-connection', async (_req: Request, res: Response) =
         contents: 'Ping: reply with "PONG - Zaynoor AI Neural Gateway verified."',
       });
       const latencyMs = Date.now() - start;
+      db.recordApiCall({
+        endpoint: '/api/admin/test-ai-connection',
+        method: 'POST',
+        statusCode: 200,
+        latencyMs,
+        model: 'gemini-4-hydrogen',
+      });
       db.logAction('AI_CONNECTION_TEST', 'admin', `Gemini API test passed in ${latencyMs}ms`, 'info');
       return res.json({
         success: true,
@@ -1220,45 +1791,413 @@ app.post('/api/admin/test-ai-connection', async (_req: Request, res: Response) =
       });
     } catch (err: any) {
       const latencyMs = Date.now() - start;
+      db.recordApiCall({
+        endpoint: '/api/admin/test-ai-connection',
+        method: 'POST',
+        statusCode: 502,
+        latencyMs,
+        model: 'gemini-4-hydrogen',
+        error: err.message,
+      });
       db.logAction('AI_CONNECTION_TEST', 'admin', `Gemini API test failed: ${err.message}`, 'error');
       return res.status(502).json({
         success: false,
         latencyMs,
+        model: 'gemini-4-hydrogen',
         error: err.message,
         status: 'Connection Interrupted',
       });
     }
   }
 
-  // Graceful fallback status
-  res.json({
-    success: true,
-    latencyMs: 12,
-    model: 'zaynoor-neural-v2',
-    response: 'PONG - Zaynoor Local Engine Active (Configure GEMINI_API_KEY for cloud neural cluster).',
-    status: 'Ready for Key Provisioning',
+  return res.status(503).json({
+    success: false,
+    latencyMs: 0,
+    model: 'gemini-4-hydrogen',
+    error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+    status: 'API Key Not Configured',
   });
 });
 
-// ================= VOICE & MULTILINGUAL SPEECH =================
-app.post('/api/voice/synthesize', (req: Request, res: Response) => {
-  const { text, language = 'en', voiceGender = 'female', speed = 1.0 } = req.body;
-  if (!text) {
-    return res.status(400).json({ error: 'Text is required for voice synthesis' });
+app.post('/api/admin/test-tts', requireAdmin, async (_req: Request, res: Response) => {
+  const start = Date.now();
+  if (!ttsAi || !process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      success: false,
+      status: 'Missing GEMINI_API_KEY',
+      error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+    });
+  }
+  try {
+    const response = await ttsAi.models.generateContent({
+      model: 'gemini-3.8-flash-lite-tts',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: 'Zaynoor AI neural voice synthesis is verified and operational.',
+              speechMetadata: { style: 'Clear, natural assistant voice' },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } },
+        },
+      },
+    });
+    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    const latencyMs = Date.now() - start;
+    db.recordApiCall({
+      endpoint: '/api/admin/test-tts',
+      method: 'POST',
+      statusCode: 200,
+      latencyMs,
+      model: 'gemini-3.8-flash-lite-tts',
+    });
+    return res.json({
+      success: Boolean(base64Audio),
+      latencyMs,
+      model: 'gemini-3.8-flash-lite-tts',
+      bytes: base64Audio ? Buffer.from(base64Audio, 'base64').length : 0,
+      status: base64Audio ? 'Connected (WAV Audio Active)' : 'No Audio Returned',
+    });
+  } catch (err: any) {
+    const latencyMs = Date.now() - start;
+    db.recordApiCall({
+      endpoint: '/api/admin/test-tts',
+      method: 'POST',
+      statusCode: 502,
+      latencyMs,
+      model: 'gemini-3.8-flash-lite-tts',
+      error: err.message,
+    });
+    return res.status(502).json({
+      success: false,
+      latencyMs,
+      model: 'gemini-3.8-flash-lite-tts',
+      error: err.message,
+      status: 'TTS Connection Failed',
+    });
+  }
+});
+
+// ================= VOICE TTS, STT TRANSCRIPTION, TRANSLATION & DOCS =================
+const VOICE_STYLE_PROMPTS: Record<string, string> = {
+  natural: 'Warm, clear, natural human conversational tone',
+  'news-anchor': 'Clear, articulate, poised professional anchor delivery',
+  'warm-educator': 'Patient, helpful educator speaking clearly',
+  executive: 'Confident, concise executive assistant voice',
+};
+
+const handleVoiceSynthesize = async (req: Request, res: Response) => {
+  const start = Date.now();
+  const {
+    text,
+    language = 'en',
+    voiceGender = 'female',
+    voiceName,
+    voiceStyle = 'natural',
+    speed = 1.0,
+  } = req.body;
+
+  if (!text || !String(text).trim()) {
+    return res.status(400).json({ error: 'Text is required for voice synthesis.' });
   }
 
-  res.json({
-    success: true,
-    text,
+  const cleanText = String(text)
+    .replace(/```[\s\S]*?```/g, 'Code snippet provided.')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[*#_~]/g, '')
+    .trim()
+    .slice(0, 2800);
+
+  if (!cleanText) {
+    return res.status(400).json({ error: 'No speakable text provided.' });
+  }
+
+  const resolvedVoice =
+    voiceName && ['Kore', 'Zephyr', 'Puck', 'Charon', 'Fenrir'].includes(String(voiceName))
+      ? String(voiceName)
+      : voiceGender === 'male'
+      ? 'Puck'
+      : 'Kore';
+  const stylePrompt = VOICE_STYLE_PROMPTS[String(voiceStyle)] || VOICE_STYLE_PROMPTS.natural;
+  const ttsModel = db.getPlatformSettings().ttsModel || 'gemini-3.8-flash-lite-tts';
+
+  if (ttsAi && process.env.GEMINI_API_KEY) {
+    try {
+      const response = await ttsAi.models.generateContent({
+        model: ttsModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: cleanText,
+                speechMetadata: {
+                  style: `${stylePrompt} (language: ${language})`,
+                },
+              },
+            ],
+          },
+        ],
+        config: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: resolvedVoice },
+            },
+          },
+        },
+      });
+
+      const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+      const latencyMs = Date.now() - start;
+
+      if (base64Audio) {
+        db.recordApiCall({
+          endpoint: '/api/voice/synthesize',
+          method: 'POST',
+          statusCode: 200,
+          latencyMs,
+          model: ttsModel,
+          language,
+        });
+        return res.json({
+          success: true,
+          audioBase64: base64Audio,
+          mimeType: 'audio/wav',
+          engine: ttsModel,
+          voiceName: resolvedVoice,
+          voiceGender,
+          speed,
+          latencyMs,
+        });
+      }
+    } catch (err: any) {
+      const latencyMs = Date.now() - start;
+      console.warn('Gemini TTS notice:', err?.message || err);
+      db.recordApiCall({
+        endpoint: '/api/voice/synthesize',
+        method: 'POST',
+        statusCode: 502,
+        latencyMs,
+        model: ttsModel,
+        language,
+        error: err?.message || 'Gemini TTS error',
+      });
+      return res.status(502).json({
+        success: false,
+        useWebSpeechFallback: true,
+        error: err?.message || 'Gemini TTS unavailable',
+        language,
+      });
+    }
+  }
+
+  return res.json({
+    success: false,
+    useWebSpeechFallback: true,
+    reason: 'GEMINI_API_KEY not configured for cloud neural TTS; using browser speech synthesis fallback.',
     language,
     voiceGender,
     speed,
-    suggestedVoiceUri:
-      language === 'ur'
-        ? 'Google Urdu (Pakistan) / Microsoft Asad'
-        : 'Google US English / Samantha',
-    useWebSpeechFallback: true,
-    timestamp: new Date().toISOString(),
+  });
+};
+
+app.post('/api/voice/synthesize', handleVoiceSynthesize);
+app.post('/api/voice/tts', handleVoiceSynthesize);
+
+const handleVoiceTranscribe = async (req: Request, res: Response) => {
+  const start = Date.now();
+  const { audioBase64, mimeType = 'audio/webm', languageHint = 'auto' } = req.body;
+
+  if (!audioBase64 || typeof audioBase64 !== 'string') {
+    return res.status(400).json({ error: 'Base64 audio data is required for transcription.' });
+  }
+
+  if (!aiClient || !process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured on the server for cloud audio transcription.',
+      missingKey: true,
+    });
+  }
+
+  try {
+    const cleanBase64 = audioBase64.includes(',') ? audioBase64.split(',')[1] : audioBase64;
+    const response = await aiClient.models.generateContent({
+      model: 'gemini-3.5-transcribe',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: String(mimeType),
+              data: cleanBase64,
+            },
+          },
+          {
+            text: `Transcribe the spoken audio accurately. Language hint: ${languageHint}. Support Urdu, English, Roman Urdu, Arabic, Hindi, Punjabi, Pashto, Persian, Turkish, Chinese, Japanese, Korean, French, German, Spanish, and all world languages. Return valid JSON with transcript, detectedLanguageCode, and detectedLanguageName.`,
+          },
+        ],
+      },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            transcript: { type: Type.STRING },
+            detectedLanguageCode: { type: Type.STRING },
+            detectedLanguageName: { type: Type.STRING },
+          },
+          required: ['transcript'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text || '{}').trim());
+    const latencyMs = Date.now() - start;
+    db.recordApiCall({
+      endpoint: '/api/voice/transcribe',
+      method: 'POST',
+      statusCode: 200,
+      latencyMs,
+      model: 'gemini-3.5-transcribe',
+      language: parsed.detectedLanguageCode || languageHint,
+    });
+
+    return res.json({
+      success: true,
+      transcript: parsed.transcript || '',
+      detectedLanguageCode: parsed.detectedLanguageCode || languageHint,
+      detectedLanguageName: parsed.detectedLanguageName || 'Detected',
+      model: 'gemini-3.5-transcribe',
+      latencyMs,
+    });
+  } catch (err: any) {
+    const latencyMs = Date.now() - start;
+    console.error('Gemini STT error:', err);
+    db.recordApiCall({
+      endpoint: '/api/voice/transcribe',
+      method: 'POST',
+      statusCode: 502,
+      latencyMs,
+      model: 'gemini-3.5-transcribe',
+      error: err?.message || 'Transcription failed',
+    });
+    return res.status(502).json({
+      success: false,
+      error: err?.message || 'Audio transcription failed.',
+    });
+  }
+};
+
+app.post('/api/voice/transcribe', handleVoiceTranscribe);
+app.post('/api/voice/stt', handleVoiceTranscribe);
+
+app.post('/api/translate', async (req: Request, res: Response) => {
+  const start = Date.now();
+  const { text, sourceLanguage = 'auto', targetLanguage = 'ur', preserveTone = true } = req.body;
+
+  if (!text || !String(text).trim()) {
+    return res.status(400).json({ error: 'Text is required for translation.' });
+  }
+
+  const detected = detectTextLanguage(String(text));
+
+  if (!aiClient || !process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'GEMINI_API_KEY is not configured for neural translation.',
+      detectedLanguage: detected,
+      missingKey: true,
+    });
+  }
+
+  try {
+    const targetDesc =
+      targetLanguage === 'roman-ur'
+        ? 'Roman Urdu (Urdu in clean Latin letters)'
+        : targetLanguage === 'ur'
+        ? 'natural Urdu script (اردو)'
+        : `language "${targetLanguage}"`;
+
+    const response = await aiClient.models.generateContent({
+      model: 'gemini-3.5-flash-lite',
+      contents: `Translate the following text from ${sourceLanguage === 'auto' ? detected.name : sourceLanguage} into ${targetDesc}. ${preserveTone ? 'Preserve original meaning and tone faithfully.' : ''} Return JSON.`,
+      config: {
+        systemInstruction: `Text to translate:\n${String(text).slice(0, 8000)}`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            translatedText: { type: Type.STRING },
+            detectedSourceLanguage: { type: Type.STRING },
+          },
+          required: ['translatedText'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text || '{}').trim());
+    const latencyMs = Date.now() - start;
+    db.recordApiCall({
+      endpoint: '/api/translate',
+      method: 'POST',
+      statusCode: 200,
+      latencyMs,
+      model: 'gemini-3.5-flash-lite',
+      language: `${sourceLanguage}->${targetLanguage}`,
+    });
+
+    return res.json({
+      success: true,
+      translatedText: parsed.translatedText || '',
+      detectedSourceLanguage: parsed.detectedSourceLanguage || detected.name,
+      targetLanguage,
+      model: 'gemini-3.5-flash-lite',
+      latencyMs,
+    });
+  } catch (err: any) {
+    const latencyMs = Date.now() - start;
+    db.recordApiCall({
+      endpoint: '/api/translate',
+      method: 'POST',
+      statusCode: 502,
+      latencyMs,
+      model: 'gemini-3.5-flash-lite',
+      error: err?.message,
+    });
+    return res.status(502).json({ error: err?.message || 'Translation failed.' });
+  }
+});
+
+app.post('/api/language/detect', (req: Request, res: Response) => {
+  const { text = '' } = req.body;
+  const detected = detectTextLanguage(String(text));
+  res.json({ success: true, ...detected });
+});
+
+app.get('/api/docs', (_req: Request, res: Response) => {
+  res.json({
+    platform: 'Zaynoor AI Platform API',
+    version: '3.0.0',
+    authentication: 'Bearer HMAC-SHA256 session tokens via /api/auth/login or /api/auth/admin-login',
+    endpoints: [
+      { method: 'GET', path: '/api/health', description: 'Service status & active model inventory' },
+      { method: 'POST', path: '/api/chat', description: 'Multilingual Gemini chat with voice context & attachment Q&A' },
+      { method: 'POST', path: '/api/voice/synthesize', description: 'Gemini v1beta TTS (gemini-3.8-flash-lite-tts WAV output)' },
+      { method: 'POST', path: '/api/voice/transcribe', description: 'Gemini audio transcription (gemini-3.5-transcribe)' },
+      { method: 'POST', path: '/api/translate', description: 'Neural translation across 24+ languages including Urdu & Roman Urdu' },
+      { method: 'POST', path: '/api/language/detect', description: 'Automatic language & RTL script detection' },
+      { method: 'GET/POST', path: '/api/conversations', description: 'Persistent conversation history' },
+      { method: 'GET/POST', path: '/api/user/preferences', description: 'User voice, language, and response preferences' },
+      { method: 'POST', path: '/api/auth/register', description: 'Account registration with scrypt password hashing' },
+      { method: 'POST', path: '/api/auth/login', description: 'Email/password sign-in returning Bearer token' },
+      { method: 'GET', path: '/api/admin/api-status', description: 'Admin-only provider connectivity, token telemetry & error logs' },
+    ],
   });
 });
 

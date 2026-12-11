@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -7,6 +8,26 @@ const __dirname = path.dirname(__filename);
 
 const DATA_DIR = path.resolve(__dirname, 'data');
 const DB_FILE = path.resolve(DATA_DIR, 'zaynoor-database.json');
+
+export const hashPassword = (password: string): string => {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+};
+
+export const verifyPassword = (password: string, storedHash: string): boolean => {
+  if (!storedHash) return false;
+  if (storedHash.startsWith('scrypt:')) {
+    const [, salt, originalHex] = storedHash.split(':');
+    if (!salt || !originalHex) return false;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const originalBuf = Buffer.from(originalHex, 'hex');
+    if (derived.length !== originalBuf.length) return false;
+    return crypto.timingSafeEqual(derived, originalBuf);
+  }
+  // Legacy plain text check only for pre-existing database entries (auto-upgraded on login)
+  return storedHash === password;
+};
 
 export interface DBUser {
   id: string;
@@ -18,8 +39,19 @@ export interface DBUser {
   credits: number;
   avatar: string;
   referralCode: string;
+  emailVerified?: boolean;
+  verificationCode?: string;
+  resetToken?: string;
+  resetTokenExpiresAt?: string;
   createdAt: string;
 }
+
+export type PublicUser = Omit<DBUser, 'passwordHash' | 'verificationCode' | 'resetToken' | 'resetTokenExpiresAt'>;
+
+export const sanitizeUser = (u: DBUser): PublicUser => {
+  const { passwordHash: _p, verificationCode: _v, resetToken: _r, resetTokenExpiresAt: _e, ...safe } = u;
+  return safe;
+};
 
 export interface DBContact {
   id: string;
@@ -50,7 +82,7 @@ export interface DBWalletTransaction {
   userId: string;
   userName: string;
   userEmail: string;
-  type: 'deposit' | 'withdrawal' | 'ad_revenue' | 'referral' | 'task_reward';
+  type: 'deposit' | 'withdrawal' | 'ad_revenue' | 'referral' | 'task_reward' | 'plan_upgrade';
   amount: number;
   status: 'completed' | 'pending' | 'rejected';
   method: string;
@@ -65,7 +97,7 @@ export interface DBFeedback {
   id: string;
   name: string;
   email: string;
-  rating: number; // 1 to 5
+  rating: number;
   category: string;
   comments: string;
   createdAt: string;
@@ -80,6 +112,78 @@ export interface DBAuditLog {
   timestamp: string;
 }
 
+export interface DBConversationMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  timestamp: string;
+  model?: string;
+  detectedLanguage?: string;
+}
+
+export interface DBConversation {
+  id: string;
+  userId: string;
+  title: string;
+  language: string;
+  model: string;
+  messages: DBConversationMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DBUserPreferences {
+  userId: string;
+  preferredLanguage: string;
+  responseMode: 'text' | 'voice-answer' | 'live-voice';
+  voiceGender: 'female' | 'male';
+  voiceStyle: 'natural' | 'news-anchor' | 'warm-educator' | 'executive';
+  prebuiltVoice: string;
+  speechRate: number;
+  speechPitch: number;
+  speechVolume: number;
+  autoPlayVoice: boolean;
+  voiceEngine: 'gemini-tts' | 'browser';
+  updatedAt: string;
+}
+
+export interface DBApiLogEntry {
+  id: string;
+  endpoint: string;
+  method: string;
+  statusCode: number;
+  latencyMs: number;
+  model?: string;
+  language?: string;
+  tokensEstimated?: number;
+  error?: string;
+  timestamp: string;
+}
+
+export interface DBApiUsage {
+  totalRequests: number;
+  totalTokensEstimated: number;
+  totalErrors: number;
+  totalChatCalls: number;
+  totalTtsCalls: number;
+  totalSttCalls: number;
+  totalTranslations: number;
+  totalLatencyMs: number;
+  recentApiLogs: DBApiLogEntry[];
+}
+
+export interface DBPlatformSettings {
+  defaultTextModel: 'gemini-4-hydrogen' | 'gemini-3.5-flash-lite';
+  fallbackTextModel: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+  ttsModel: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts';
+  sttModel: 'gemini-3.5-transcribe';
+  defaultLanguage: string;
+  rateLimitPerMinute: number;
+  enableWebSearchGrounding: boolean;
+  announcement: string;
+  adminBootstrappedHash?: string;
+}
+
 export interface DatabaseSchema {
   version: string;
   lastUpdated: string;
@@ -89,47 +193,76 @@ export interface DatabaseSchema {
   walletTransactions: DBWalletTransaction[];
   feedback: DBFeedback[];
   auditLogs: DBAuditLog[];
+  conversations: DBConversation[];
+  userPreferences: Record<string, DBUserPreferences>;
+  apiUsage: DBApiUsage;
+  platformSettings: DBPlatformSettings;
 }
 
-// Initial seed data
+const DEFAULT_API_USAGE: DBApiUsage = {
+  totalRequests: 0,
+  totalTokensEstimated: 0,
+  totalErrors: 0,
+  totalChatCalls: 0,
+  totalTtsCalls: 0,
+  totalSttCalls: 0,
+  totalTranslations: 0,
+  totalLatencyMs: 0,
+  recentApiLogs: [],
+};
+
+const DEFAULT_PLATFORM_SETTINGS: DBPlatformSettings = {
+  defaultTextModel: 'gemini-4-hydrogen',
+  fallbackTextModel: 'gemini-3.5-flash-lite',
+  ttsModel: 'gemini-3.8-flash-lite-tts',
+  sttModel: 'gemini-3.5-transcribe',
+  defaultLanguage: 'auto',
+  rateLimitPerMinute: 120,
+  enableWebSearchGrounding: false,
+  announcement: 'Zaynoor AI Multilingual Voice Conversation, Gemini TTS/STT & Enterprise Security Active.',
+};
+
 const INITIAL_DATABASE: DatabaseSchema = {
-  version: '2.4.0',
+  version: '3.0.0',
   lastUpdated: new Date().toISOString(),
   users: [
     {
       id: 'usr_admin_1',
       name: 'Zaynoor Architect',
       email: 'architect@zaynoor.ai',
-      passwordHash: 'admin123', // In production, store Argon2/bcrypt hash
+      passwordHash: '',
       role: 'admin',
       tier: 'Enterprise',
       credits: 9850,
-      avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+      avatar: '/icon-192.svg',
       referralCode: 'ZAYNOOR-PRO',
+      emailVerified: true,
       createdAt: '2026-10-01T00:00:00.000Z',
     },
     {
       id: 'usr_tariq_2',
       name: 'Tariq Hussain',
       email: 'tariq@example.com',
-      passwordHash: 'user123',
+      passwordHash: '',
       role: 'user',
       tier: 'Pro',
       credits: 4200,
-      avatar: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=150&auto=format&fit=crop&q=80',
+      avatar: '/icon-192.svg',
       referralCode: 'TARIQ-AI',
+      emailVerified: true,
       createdAt: '2026-10-15T10:30:00.000Z',
     },
     {
       id: 'usr_sara_3',
       name: 'Sara Khan',
       email: 'sara.k@domain.org',
-      passwordHash: 'user123',
+      passwordHash: '',
       role: 'user',
       tier: 'Free',
       credits: 750,
-      avatar: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=150&auto=format&fit=crop&q=80',
+      avatar: '/icon-192.svg',
       referralCode: 'SARA-PRO',
+      emailVerified: true,
       createdAt: '2026-10-20T14:15:00.000Z',
     },
   ],
@@ -227,11 +360,15 @@ const INITIAL_DATABASE: DatabaseSchema = {
       id: 'LOG-001',
       action: 'SYSTEM_BOOT',
       actor: 'Node/Express Gateway',
-      details: 'Persistent file-backed database initialized with TLS 1.3 encryption & rate limiting.',
+      details: 'Persistent file-backed database initialized with scrypt auth, voice synthesis, and rate limiting.',
       level: 'info',
       timestamp: new Date().toISOString(),
     },
   ],
+  conversations: [],
+  userPreferences: {},
+  apiUsage: DEFAULT_API_USAGE,
+  platformSettings: DEFAULT_PLATFORM_SETTINGS,
 };
 
 class DatabaseManager {
@@ -252,13 +389,28 @@ class DatabaseManager {
     try {
       if (fs.existsSync(DB_FILE)) {
         const content = fs.readFileSync(DB_FILE, 'utf-8');
-        return JSON.parse(content);
+        const parsed = JSON.parse(content) as Partial<DatabaseSchema>;
+        // Upgrade older schemas smoothly without losing records
+        const migrated: DatabaseSchema = {
+          ...INITIAL_DATABASE,
+          ...parsed,
+          conversations: Array.isArray(parsed.conversations) ? parsed.conversations : [],
+          userPreferences: parsed.userPreferences || {},
+          apiUsage: { ...DEFAULT_API_USAGE, ...(parsed.apiUsage || {}) },
+          platformSettings: { ...DEFAULT_PLATFORM_SETTINGS, ...(parsed.platformSettings || {}) },
+        };
+        // Strip legacy plaintext demo hashes if present
+        migrated.users = migrated.users.map((u) =>
+          u.passwordHash && !u.passwordHash.startsWith('scrypt:')
+            ? { ...u, passwordHash: hashPassword(u.passwordHash) }
+            : u
+        );
+        return migrated;
       }
     } catch (err) {
       console.warn('[Database] Could not read existing database file, seeding default:', err);
     }
 
-    // Write initial database
     this.persist(INITIAL_DATABASE);
     return INITIAL_DATABASE;
   }
@@ -285,12 +437,13 @@ class DatabaseManager {
       totalTransactions: this.db.walletTransactions.length,
       pendingPayouts: this.db.walletTransactions.filter((t) => t.type === 'withdrawal' && t.status === 'pending').length,
       totalFeedback: this.db.feedback.length,
+      totalConversations: this.db.conversations.length,
     };
   }
 
   // ================= USERS CRUD =================
-  public getUsers(): DBUser[] {
-    return [...this.db.users].reverse();
+  public getUsers(): PublicUser[] {
+    return [...this.db.users].reverse().map(sanitizeUser);
   }
 
   public getUserById(id: string): DBUser | undefined {
@@ -304,6 +457,9 @@ class DatabaseManager {
   public createUser(user: Omit<DBUser, 'id' | 'createdAt'>): DBUser {
     const newUser: DBUser = {
       ...user,
+      passwordHash: user.passwordHash && !user.passwordHash.startsWith('scrypt:')
+        ? hashPassword(user.passwordHash)
+        : user.passwordHash,
       id: `usr_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       createdAt: new Date().toISOString(),
     };
@@ -316,7 +472,11 @@ class DatabaseManager {
   public updateUser(id: string, updates: Partial<DBUser>): DBUser | null {
     const index = this.db.users.findIndex((u) => u.id === id);
     if (index === -1) return null;
-    this.db.users[index] = { ...this.db.users[index], ...updates };
+    const safeUpdates = { ...updates };
+    if (safeUpdates.passwordHash && !safeUpdates.passwordHash.startsWith('scrypt:')) {
+      safeUpdates.passwordHash = hashPassword(safeUpdates.passwordHash);
+    }
+    this.db.users[index] = { ...this.db.users[index], ...safeUpdates };
     this.logAction('USER_UPDATED', this.db.users[index].email, `Updated fields: ${Object.keys(updates).join(', ')}`);
     this.persist();
     return this.db.users[index];
@@ -330,6 +490,141 @@ class DatabaseManager {
     this.logAction('USER_DELETED', 'admin', `Deleted user ${email} (ID: ${id})`);
     this.persist();
     return true;
+  }
+
+  // ================= CONVERSATIONS & PREFERENCES =================
+  public getConversations(userId?: string): DBConversation[] {
+    const list = userId
+      ? this.db.conversations.filter((c) => c.userId === userId)
+      : this.db.conversations;
+    return [...list].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 50);
+  }
+
+  public saveConversation(conv: Omit<DBConversation, 'createdAt' | 'updatedAt'> & { id?: string }): DBConversation {
+    const now = new Date().toISOString();
+    const existingIndex = conv.id ? this.db.conversations.findIndex((c) => c.id === conv.id) : -1;
+    if (existingIndex >= 0) {
+      const updated: DBConversation = {
+        ...this.db.conversations[existingIndex],
+        ...conv,
+        updatedAt: now,
+      };
+      this.db.conversations[existingIndex] = updated;
+      this.persist();
+      return updated;
+    }
+    const created: DBConversation = {
+      id: conv.id || `conv_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      userId: conv.userId || 'guest',
+      title: conv.title || 'New Conversation',
+      language: conv.language || 'auto',
+      model: conv.model || 'gemini-3.5-flash-lite',
+      messages: conv.messages || [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.db.conversations.push(created);
+    if (this.db.conversations.length > 200) {
+      this.db.conversations.shift();
+    }
+    this.persist();
+    return created;
+  }
+
+  public deleteConversation(id: string): boolean {
+    const idx = this.db.conversations.findIndex((c) => c.id === id);
+    if (idx === -1) return false;
+    this.db.conversations.splice(idx, 1);
+    this.persist();
+    return true;
+  }
+
+  public getUserPreferences(userId: string): DBUserPreferences {
+    return (
+      this.db.userPreferences[userId] || {
+        userId,
+        preferredLanguage: 'auto',
+        responseMode: 'voice-answer',
+        voiceGender: 'female',
+        voiceStyle: 'natural',
+        prebuiltVoice: 'Kore',
+        speechRate: 1.0,
+        speechPitch: 1.0,
+        speechVolume: 1.0,
+        autoPlayVoice: true,
+        voiceEngine: 'gemini-tts',
+        updatedAt: new Date().toISOString(),
+      }
+    );
+  }
+
+  public saveUserPreferences(userId: string, prefs: Partial<DBUserPreferences>): DBUserPreferences {
+    const current = this.getUserPreferences(userId);
+    const updated: DBUserPreferences = {
+      ...current,
+      ...prefs,
+      userId,
+      updatedAt: new Date().toISOString(),
+    };
+    this.db.userPreferences[userId] = updated;
+    this.persist();
+    return updated;
+  }
+
+  // ================= API USAGE & PLATFORM SETTINGS =================
+  public recordApiCall(entry: Omit<DBApiLogEntry, 'id' | 'timestamp'>) {
+    const usage = this.db.apiUsage;
+    usage.totalRequests += 1;
+    usage.totalLatencyMs += entry.latencyMs || 0;
+    usage.totalTokensEstimated += entry.tokensEstimated || 0;
+    if (entry.statusCode >= 400 || entry.error) usage.totalErrors += 1;
+    if (entry.endpoint.includes('/chat')) usage.totalChatCalls += 1;
+    if (entry.endpoint.includes('/voice/synthesize') || entry.endpoint.includes('/voice/tts')) usage.totalTtsCalls += 1;
+    if (entry.endpoint.includes('/voice/transcribe')) usage.totalSttCalls += 1;
+    if (entry.endpoint.includes('/translate')) usage.totalTranslations += 1;
+
+    usage.recentApiLogs.unshift({
+      ...entry,
+      id: `API-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 5)}`,
+      timestamp: new Date().toISOString(),
+    });
+    if (usage.recentApiLogs.length > 100) {
+      usage.recentApiLogs.length = 100;
+    }
+    this.persist();
+  }
+
+  public getApiUsage(): DBApiUsage {
+    return this.db.apiUsage;
+  }
+
+  public getPlatformSettings(): DBPlatformSettings {
+    const { adminBootstrappedHash: _hidden, ...publicSettings } = this.db.platformSettings;
+    return publicSettings;
+  }
+
+  public updatePlatformSettings(updates: Partial<DBPlatformSettings>): DBPlatformSettings {
+    this.db.platformSettings = {
+      ...this.db.platformSettings,
+      ...updates,
+    };
+    this.logAction('PLATFORM_SETTINGS_UPDATED', 'admin', `Updated settings: ${Object.keys(updates).join(', ')}`);
+    this.persist();
+    return this.getPlatformSettings();
+  }
+
+  public hasBootstrappedAdmin(): boolean {
+    return Boolean(this.db.platformSettings.adminBootstrappedHash);
+  }
+
+  public setBootstrappedAdminHash(hash: string) {
+    this.db.platformSettings.adminBootstrappedHash = hash;
+    this.persist();
+  }
+
+  public verifyBootstrappedAdmin(passcode: string): boolean {
+    if (!this.db.platformSettings.adminBootstrappedHash) return false;
+    return verifyPassword(passcode, this.db.platformSettings.adminBootstrappedHash);
   }
 
   // ================= CONTACTS CRUD =================
@@ -436,7 +731,7 @@ class DatabaseManager {
   public createTransaction(tx: Omit<DBWalletTransaction, 'id' | 'createdAt'>): DBWalletTransaction {
     const newTx: DBWalletTransaction = {
       ...tx,
-      id: `TXN-${tx.type === 'deposit' ? 'DEP' : 'WTH'}-${Math.floor(1000 + Math.random() * 9000)}`,
+      id: `TXN-${tx.type === 'deposit' ? 'DEP' : tx.type === 'plan_upgrade' ? 'UPG' : 'WTH'}-${Math.floor(1000 + Math.random() * 9000)}`,
       createdAt: new Date().toISOString(),
     };
     this.db.walletTransactions.push(newTx);
@@ -495,7 +790,7 @@ class DatabaseManager {
 
   // ================= AUDIT LOGS =================
   public getAuditLogs(): DBAuditLog[] {
-    return [...this.db.auditLogs].reverse().slice(0, 100);
+    return [...this.db.auditLogs].reverse().slice(0, 150);
   }
 
   public logAction(action: string, actor: string, details: string, level: 'info' | 'warn' | 'error' = 'info') {
@@ -508,10 +803,24 @@ class DatabaseManager {
       timestamp: new Date().toISOString(),
     };
     this.db.auditLogs.push(log);
-    // Keep last 500 logs
     if (this.db.auditLogs.length > 500) {
       this.db.auditLogs.shift();
     }
+  }
+
+  public exportBackup(): DatabaseSchema {
+    const sanitizedUsers = this.db.users.map((u) => ({
+      ...u,
+      passwordHash: '[REDACTED]',
+      verificationCode: undefined,
+      resetToken: undefined,
+    }));
+    const { adminBootstrappedHash: _hidden, ...safeSettings } = this.db.platformSettings;
+    return {
+      ...this.db,
+      users: sanitizedUsers,
+      platformSettings: safeSettings,
+    };
   }
 }
 

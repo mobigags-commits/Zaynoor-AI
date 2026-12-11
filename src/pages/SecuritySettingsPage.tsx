@@ -28,7 +28,16 @@ const getInitialDevKey = (): string => {
 };
 
 export const SecuritySettingsPage: React.FC = () => {
-  const { user, language } = useApp();
+  const {
+    user,
+    language,
+    authFetch,
+    isAuthenticated,
+    setIsAuthModalOpen,
+    updateCurrentUser,
+    logout,
+    setCurrentRoute,
+  } = useApp();
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
   const [apiKey, setApiKey] = useState<string>(getInitialDevKey);
   const [showKey, setShowKey] = useState(false);
@@ -36,6 +45,8 @@ export const SecuritySettingsPage: React.FC = () => {
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [verifyCode, setVerifyCode] = useState('');
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -56,8 +67,14 @@ export const SecuritySettingsPage: React.FC = () => {
     setTimeout(() => setSavedNotice(null), 4000);
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorNotice(null);
+    if (!isAuthenticated) {
+      setIsAuthModalOpen(true);
+      setErrorNotice('Please sign in first to update your server password.');
+      return;
+    }
     if (newPassword.length < 8) {
       setErrorNotice('New password must be at least 8 characters long.');
       return;
@@ -66,12 +83,54 @@ export const SecuritySettingsPage: React.FC = () => {
       setErrorNotice('New password and confirmation password do not match.');
       return;
     }
+    setUpdatingPassword(true);
+    try {
+      const res = await authFetch('/api/auth/change-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorNotice(data.error || 'Could not update password.');
+        return;
+      }
+      setSavedNotice(data.message || 'Account security credentials updated in database.');
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setTimeout(() => setSavedNotice(null), 4000);
+    } catch {
+      setErrorNotice('Network error contacting authentication server.');
+    } finally {
+      setUpdatingPassword(false);
+    }
+  };
+
+  const handleVerifyEmailInline = async (e: React.FormEvent) => {
+    e.preventDefault();
     setErrorNotice(null);
-    setSavedNotice('Account security credentials updated successfully.');
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setTimeout(() => setSavedNotice(null), 4000);
+    if (!isAuthenticated) {
+      setIsAuthModalOpen(true);
+      return;
+    }
+    try {
+      const res = await authFetch('/api/auth/verify-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: verifyCode }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorNotice(data.error || 'Verification code did not match.');
+        return;
+      }
+      updateCurrentUser({ emailVerified: true });
+      setVerifyCode('');
+      setSavedNotice(data.message || 'Email verified cleanly.');
+    } catch {
+      setErrorNotice('Network error verifying email.');
+    }
   };
 
   return (
@@ -238,15 +297,47 @@ export const SecuritySettingsPage: React.FC = () => {
                 />
               </div>
             </div>
-            <div className="flex justify-end pt-2">
+            <div className="flex justify-between items-center pt-2">
+              {!isAuthenticated ? (
+                <button
+                  type="button"
+                  onClick={() => setIsAuthModalOpen(true)}
+                  className="text-xs font-semibold text-rose-400 hover:underline"
+                >
+                  Sign In to Manage Password &rarr;
+                </button>
+              ) : (
+                <span className="text-[11px] text-emerald-400">
+                  Signed in as {user.email} ({user.emailVerified ? 'Verified' : 'Unverified'})
+                </span>
+              )}
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md transition-all"
+                disabled={updatingPassword}
+                className="px-5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-md transition-all disabled:opacity-50"
               >
-                Update Password
+                {updatingPassword ? 'Updating...' : 'Update Password'}
               </button>
             </div>
           </form>
+
+          {isAuthenticated && !user.emailVerified && (
+            <form onSubmit={handleVerifyEmailInline} className="pt-3 border-t border-slate-800 flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="text"
+                value={verifyCode}
+                onChange={(e) => setVerifyCode(e.target.value)}
+                placeholder="Enter 6-digit email verification code"
+                className="flex-1 min-w-[200px] bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono focus:outline-none focus:border-emerald-500"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold"
+              >
+                Verify Email
+              </button>
+            </form>
+          )}
         </div>
 
         {/* Active Sessions */}
@@ -307,9 +398,15 @@ export const SecuritySettingsPage: React.FC = () => {
             ) : (
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => {
+                  onClick={async () => {
+                    if (isAuthenticated && user.role !== 'admin') {
+                      await authFetch('/api/auth/account', { method: 'DELETE' }).catch(() => {});
+                    }
+                    await logout();
                     localStorage.clear();
-                    window.location.reload();
+                    setConfirmWipe(false);
+                    setSavedNotice('Local cache cleared and session signed out cleanly.');
+                    setCurrentRoute('home');
                   }}
                   className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white flex items-center gap-1.5"
                 >

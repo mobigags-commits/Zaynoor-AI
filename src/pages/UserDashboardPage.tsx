@@ -18,10 +18,23 @@ import {
   Sparkles,
   Play,
   Layers,
+  Shield,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 
 export const UserDashboardPage: React.FC = () => {
-  const { user, wallet, currency, setCurrentRoute, language, claimDailyBonus } = useApp();
+  const {
+    user,
+    wallet,
+    currency,
+    setCurrentRoute,
+    language,
+    claimDailyBonus,
+    isAuthenticated,
+    setIsAuthModalOpen,
+    logout,
+  } = useApp();
   const [bonusNotice, setBonusNotice] = useState<{ success: boolean; message: string } | null>(null);
 
   const userProjects = [
@@ -94,7 +107,21 @@ export const UserDashboardPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={() => (isAuthenticated ? logout() : setIsAuthModalOpen(true))}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-all"
+            >
+              {isAuthenticated ? <LogOut className="w-4 h-4 text-rose-400" /> : <LogIn className="w-4 h-4 text-emerald-400" />}
+              <span>{isAuthenticated ? 'Sign Out' : 'Sign In / Register'}</span>
+            </button>
+            <button
+              onClick={() => setCurrentRoute('security')}
+              className="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-all"
+            >
+              <Shield className="w-4 h-4 text-rose-400" />
+              <span>Security</span>
+            </button>
             <button
               onClick={() => setCurrentRoute('wallet')}
               className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-emerald-400 flex items-center gap-2 transition-all shadow-sm"

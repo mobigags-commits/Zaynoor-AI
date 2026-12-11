@@ -9,6 +9,7 @@ import { CustomOrderModal } from './components/common/CustomOrderModal';
 import { FeedbackModal } from './components/common/FeedbackModal';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { PlanUpgradeModal } from './components/common/PlanUpgradeModal';
+import { AuthModal } from './components/common/AuthModal';
 
 // Pages
 import { HomePage } from './pages/HomePage';
@@ -44,6 +45,10 @@ const AppContent: React.FC = () => {
       case 'home':
         return <HomePage />;
       case 'chat':
+      case 'voice-assistant':
+      case 'tts':
+      case 'stt':
+      case 'transcription':
         return <ChatPage />;
       case 'explore-tools':
         return <ExploreToolsPage />;
@@ -104,6 +109,7 @@ const AppContent: React.FC = () => {
         return <AdminPayoutsPage />;
       case 'projects':
       case 'dashboard':
+      case 'profile':
         return <UserDashboardPage />;
       case 'settings':
       case 'security':
@@ -143,6 +149,7 @@ const AppContent: React.FC = () => {
       <CustomOrderModal isOpen={isOrderModalOpen} onClose={() => setIsOrderModalOpen(false)} />
       <FeedbackModal isOpen={isFeedbackModalOpen} onClose={() => setIsFeedbackModalOpen(false)} />
       <PlanUpgradeModal />
+      <AuthModal />
     </div>
   );
 };

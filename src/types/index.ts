@@ -2,6 +2,7 @@ export type Language = 'en' | 'ur';
 export type Theme = 'dark' | 'light';
 
 export interface User {
+  id?: string;
   name: string;
   email: string;
   role: 'admin' | 'user';
@@ -10,6 +11,7 @@ export interface User {
   maxCredits: number;
   avatar: string;
   referralCode?: string;
+  emailVerified?: boolean;
 }
 
 export interface ChatMessage {
@@ -19,6 +21,10 @@ export interface ChatMessage {
   timestamp: string;
   model?: string;
   codeSnippet?: string;
+  detectedLanguage?: { code: string; name: string; rtl?: boolean };
+  translatedContent?: string;
+  translatedLang?: string;
+  audioEngine?: string;
 }
 
 export interface VideoScene {

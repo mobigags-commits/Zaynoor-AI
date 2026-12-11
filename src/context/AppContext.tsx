@@ -48,6 +48,16 @@ interface AppContextType {
   approveTransaction: (id: string) => void;
   rejectTransaction: (id: string) => void;
   syncWalletFromServer: () => Promise<void>;
+  // Auth & RBAC (Token kept strictly in JS memory, never localStorage)
+  authToken: string | null;
+  isAuthenticated: boolean;
+  isAdminSession: boolean;
+  isAuthModalOpen: boolean;
+  setIsAuthModalOpen: (open: boolean) => void;
+  setAuthSession: (nextUser: Partial<User>, token: string) => void;
+  updateCurrentUser: (patch: Partial<User>) => void;
+  logout: () => Promise<void>;
+  authFetch: (url: string, options?: RequestInit) => Promise<Response>;
 }
 
 const resolveRouteFromLocation = (): string => {
@@ -76,14 +86,16 @@ const resolveRouteFromLocation = (): string => {
 };
 
 const defaultUser: User = {
-  name: 'Zaynoor Architect',
-  email: 'architect@zaynoor.ai',
-  role: 'admin',
+  id: 'guest',
+  name: 'Zaynoor Guest',
+  email: 'guest@zaynoor.ai',
+  role: 'user',
   tier: 'Free',
   credits: 1000,
   maxCredits: 1000,
-  avatar: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
+  avatar: '/icon-192.svg',
   referralCode: 'ZAYNOOR-9982',
+  emailVerified: false,
 };
 
 const defaultAdSettings: AdSettings = {
@@ -178,7 +190,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return (localStorage.getItem('zaynoor_theme') as Theme) || 'dark';
   });
 
-  const [user, setUser] = useState<User>(() => safeParse('zaynoor_user', defaultUser));
+  const [user, setUser] = useState<User>(() => {
+    const saved = safeParse('zaynoor_user', defaultUser);
+    // Security: never trust persisted role='admin' without an active in-memory Bearer token
+    return {
+      ...defaultUser,
+      ...saved,
+      role: 'user',
+      avatar: saved?.avatar?.startsWith('http') ? '/icon-192.svg' : (saved?.avatar || '/icon-192.svg'),
+    };
+  });
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+
   const [adSettings, setAdSettings] = useState<AdSettings>(() => safeParse('zaynoor_ads', defaultAdSettings));
   const [cookieConsent, setCookieConsentState] = useState<boolean | null>(() =>
     safeParse('zaynoor_cookie_consent', null)
@@ -195,6 +219,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const openUpgradeModal = (featureLabel = '') => {
     setUpgradeFeatureLabel(featureLabel);
     setIsUpgradeModalOpen(true);
+  };
+
+  const authFetch = async (url: string, options: RequestInit = {}): Promise<Response> => {
+    const headers = new Headers(options.headers || {});
+    if (authToken) {
+      headers.set('Authorization', `Bearer ${authToken}`);
+    }
+    return fetch(url, { ...options, headers });
+  };
+
+  const setAuthSession = (nextUser: Partial<User>, token: string) => {
+    setAuthToken(token);
+    setUser((prev) => ({
+      ...prev,
+      ...nextUser,
+      maxCredits:
+        nextUser.tier === 'Enterprise'
+          ? 100000
+          : nextUser.tier === 'Pro'
+          ? 25000
+          : prev.maxCredits || 1000,
+      avatar: nextUser.avatar || prev.avatar || '/icon-192.svg',
+    }));
+  };
+
+  const updateCurrentUser = (patch: Partial<User>) => {
+    setUser((prev) => ({ ...prev, ...patch }));
+  };
+
+  const logout = async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore network issue during logout
+    }
+    setAuthToken(null);
+    setUser(defaultUser);
   };
 
   const [currency, setCurrencyState] = useState<'USD' | 'PKR'>(() => {
@@ -281,7 +342,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const syncWalletFromServer = async () => {
     try {
-      const res = await fetch('/api/admin/wallet/transactions');
+      const endpoint =
+        authToken && user.role === 'admin'
+          ? '/api/admin/wallet/transactions'
+          : '/api/wallet/transactions';
+      const res = await authFetch(endpoint);
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.transactions)) {
@@ -546,7 +611,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTransactions((prev) =>
       prev.map((t) => (t.id === id && t.status === 'pending' ? { ...t, status: 'completed' } : t))
     );
-    fetch(`/api/admin/wallet/transactions/${encodeURIComponent(id)}`, {
+    authFetch(`/api/admin/wallet/transactions/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'completed' }),
@@ -565,7 +630,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTransactions((prev) =>
       prev.map((t) => (t.id === id && t.status === 'pending' ? { ...t, status: 'rejected' } : t))
     );
-    fetch(`/api/admin/wallet/transactions/${encodeURIComponent(id)}`, {
+    authFetch(`/api/admin/wallet/transactions/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'rejected' }),
@@ -614,6 +679,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         approveTransaction,
         rejectTransaction,
         syncWalletFromServer,
+        authToken,
+        isAuthenticated: Boolean(authToken),
+        isAdminSession: Boolean(authToken && user.role === 'admin'),
+        isAuthModalOpen,
+        setIsAuthModalOpen,
+        setAuthSession,
+        updateCurrentUser,
+        logout,
+        authFetch,
       }}
     >
       {children}

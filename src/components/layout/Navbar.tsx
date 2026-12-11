@@ -18,6 +18,7 @@ import {
   Coins,
   Image as ImageIcon,
   Crown,
+  LogIn,
 } from 'lucide-react';
 import { PWAInstallButton } from '../common/PWAInstallButton';
 
@@ -37,6 +38,8 @@ export const Navbar: React.FC = () => {
     openUpgradeModal,
     setIsOrderModalOpen,
     setIsFeedbackModalOpen,
+    isAuthenticated,
+    setIsAuthModalOpen,
   } = useApp();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -225,6 +228,20 @@ export const Navbar: React.FC = () => {
             <LayoutDashboard className="w-4 h-4" />
           </button>
 
+          {/* Account / Sign In Button */}
+          <button
+            onClick={() => setIsAuthModalOpen(true)}
+            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+              isAuthenticated
+                ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300 hover:border-emerald-400'
+                : 'bg-slate-900/70 hover:bg-slate-800 border-slate-700/60 text-slate-200'
+            }`}
+            title={isAuthenticated ? 'Manage Signed-In Account' : 'Sign In / Register'}
+          >
+            <LogIn className="w-3.5 h-3.5 text-rose-400" />
+            <span>{isAuthenticated ? (language === 'ur' ? 'اکاؤنٹ' : 'Account') : (language === 'ur' ? 'لاگ ان' : 'Sign In')}</span>
+          </button>
+
           {/* User Profile Avatar */}
           <button
             onClick={() => setCurrentRoute('profile')}
@@ -274,13 +291,24 @@ export const Navbar: React.FC = () => {
 
           <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
             <span>{language === 'ur' ? 'کریڈٹس:' : 'Credits:'} <strong className="text-white">{user.credits}</strong></span>
-            <button
-              onClick={() => handleNavClick('admin')}
-              className="text-rose-400 font-semibold hover:underline flex items-center gap-1"
-            >
-              <Shield className="w-3.5 h-3.5" />
-              <span>{language === 'ur' ? 'ایڈمن پینل' : 'Admin Panel'}</span>
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setIsAuthModalOpen(true);
+                }}
+                className="text-emerald-400 font-semibold hover:underline"
+              >
+                {isAuthenticated ? 'Account' : 'Sign In'}
+              </button>
+              <button
+                onClick={() => handleNavClick('admin')}
+                className="text-rose-400 font-semibold hover:underline flex items-center gap-1"
+              >
+                <Shield className="w-3.5 h-3.5" />
+                <span>{language === 'ur' ? 'ایڈمن پینل' : 'Admin Panel'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

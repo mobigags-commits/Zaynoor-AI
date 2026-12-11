@@ -24,6 +24,8 @@ export const AdminPayoutsPage: React.FC = () => {
     syncWalletFromServer,
     language,
     currency,
+    isAdminSession,
+    setCurrentRoute,
   } = useApp();
 
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -31,7 +33,7 @@ export const AdminPayoutsPage: React.FC = () => {
 
   useEffect(() => {
     syncWalletFromServer();
-  }, []);
+  }, [isAdminSession]);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -98,6 +100,21 @@ export const AdminPayoutsPage: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {!isAdminSession && (
+          <div className="p-4 rounded-2xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Admin verification is required before approving or rejecting real payouts.</span>
+            </div>
+            <button
+              onClick={() => setCurrentRoute('admin')}
+              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold"
+            >
+              Unlock Admin Session &rarr;
+            </button>
+          </div>
+        )}
 
         {feedback && (
           <div className="p-4 rounded-2xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-bold flex items-center gap-2">

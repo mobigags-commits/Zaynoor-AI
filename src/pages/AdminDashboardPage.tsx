@@ -29,6 +29,12 @@ import {
   Plus,
   Edit,
   Eye,
+  Lock,
+  KeyRound,
+  Volume2,
+  Database,
+  Save,
+  LogOut,
 } from 'lucide-react';
 
 interface ContactItem {
@@ -98,10 +104,27 @@ interface AuditLogItem {
 }
 
 export const AdminDashboardPage: React.FC = () => {
-  const { language, setCurrentRoute, currentRoute, user, syncWalletFromServer } = useApp();
+  const {
+    language,
+    setCurrentRoute,
+    currentRoute,
+    user,
+    syncWalletFromServer,
+    isAdminSession,
+    authFetch,
+    setAuthSession,
+    logout,
+  } = useApp();
   const [activeTab, setActiveTab] = useState<
     'overview' | 'contacts' | 'users' | 'orders' | 'payouts' | 'feedback' | 'providers' | 'logs'
   >('overview');
+
+  // Admin Session Unlock / Bootstrap State
+  const [adminStatusMode, setAdminStatusMode] = useState<'loading' | 'setup_required' | 'env' | 'bootstrapped'>('loading');
+  const [adminPasscode, setAdminPasscode] = useState('');
+  const [adminEmail, setAdminEmail] = useState('architect@zaynoor.ai');
+  const [adminAuthBusy, setAdminAuthBusy] = useState(false);
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
 
   // Live Database States
   const [contacts, setContacts] = useState<ContactItem[]>([]);
@@ -110,6 +133,9 @@ export const AdminDashboardPage: React.FC = () => {
   const [transactions, setTransactions] = useState<TransactionItem[]>([]);
   const [feedbackList, setFeedbackList] = useState<FeedbackItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
+  const [apiLogs, setApiLogs] = useState<any[]>([]);
+  const [apiStatusData, setApiStatusData] = useState<any>(null);
+  const [apiDocsData, setApiDocsData] = useState<any>(null);
 
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -126,7 +152,7 @@ export const AdminDashboardPage: React.FC = () => {
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const [newUserData, setNewUserData] = useState({ name: '', email: '', role: 'user', tier: 'Pro', credits: 1000 });
 
-  // AI Connection Test
+  // AI & TTS Connection Tests
   const [aiTestResult, setAiTestResult] = useState<{
     success: boolean;
     latencyMs: number;
@@ -135,6 +161,26 @@ export const AdminDashboardPage: React.FC = () => {
     response?: string;
   } | null>(null);
   const [testingAi, setTestingAi] = useState(false);
+
+  const [ttsTestResult, setTtsTestResult] = useState<{
+    success: boolean;
+    latencyMs?: number;
+    status: string;
+    model?: string;
+    bytes?: number;
+    error?: string;
+  } | null>(null);
+  const [testingTts, setTestingTts] = useState(false);
+
+  // Platform Settings State
+  const [settingsForm, setSettingsForm] = useState({
+    defaultTextModel: 'gemini-3.5-flash-lite',
+    fallbackTextModel: 'gemini-3.5-flash-lite',
+    ttsModel: 'gemini-3.8-flash-lite-tts',
+    rateLimitPerMinute: 120,
+    enableWebSearchGrounding: false,
+  });
+  const [savingSettings, setSavingSettings] = useState(false);
 
   // System Metrics
   const [serverMetrics, setServerMetrics] = useState<{
@@ -146,7 +192,7 @@ export const AdminDashboardPage: React.FC = () => {
   } | null>(null);
 
   const [announcement, setAnnouncement] = useState(
-    'Zaynoor AI 2.4 Enterprise Core is live with permanent database storage and Gemini 3.8 Flash!'
+    'Zaynoor AI 3.0 Enterprise Core is live with multilingual Voice AI and Gemini 4 Hydrogen!'
   );
 
   const showNotification = (msg: string) => {
@@ -154,27 +200,64 @@ export const AdminDashboardPage: React.FC = () => {
     setTimeout(() => setNotification(null), 4000);
   };
 
-  // Fetch all database records
+  // Check Admin Bootstrapped Status
+  useEffect(() => {
+    fetch('/api/auth/admin-status')
+      .then((r) => r.json())
+      .then((d) => setAdminStatusMode(d.mode || 'bootstrapped'))
+      .catch(() => setAdminStatusMode('bootstrapped'));
+  }, []);
+
+  // Fetch all database records (Admin Bearer Authenticated)
   const loadDatabaseData = async () => {
     setLoading(true);
     try {
-      const [metricsRes, contactsRes, usersRes, ordersRes, txRes, fbRes, logsRes] = await Promise.all([
-        fetch('/api/system/metrics').then((r) => r.json()).catch(() => null),
-        fetch('/api/admin/contacts').then((r) => r.json()).catch(() => ({ contacts: [] })),
-        fetch('/api/admin/users').then((r) => r.json()).catch(() => ({ users: [] })),
-        fetch('/api/admin/orders').then((r) => r.json()).catch(() => ({ orders: [] })),
-        fetch('/api/admin/wallet/transactions').then((r) => r.json()).catch(() => ({ transactions: [] })),
-        fetch('/api/admin/feedback').then((r) => r.json()).catch(() => ({ feedback: [] })),
-        fetch('/api/admin/logs').then((r) => r.json()).catch(() => ({ logs: [] })),
+      const [
+        metricsRes,
+        docsRes,
+        contactsRes,
+        usersRes,
+        ordersRes,
+        txRes,
+        fbRes,
+        logsRes,
+        apiStatusRes,
+      ] = await Promise.all([
+        fetch('/api/system/metrics').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        fetch('/api/docs').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        isAdminSession ? authFetch('/api/admin/contacts').then((r) => (r.ok ? r.json() : { contacts: [] })).catch(() => ({ contacts: [] })) : Promise.resolve({ contacts: [] }),
+        isAdminSession ? authFetch('/api/admin/users').then((r) => (r.ok ? r.json() : { users: [] })).catch(() => ({ users: [] })) : Promise.resolve({ users: [] }),
+        isAdminSession ? authFetch('/api/admin/orders').then((r) => (r.ok ? r.json() : { orders: [] })).catch(() => ({ orders: [] })) : Promise.resolve({ orders: [] }),
+        isAdminSession ? authFetch('/api/admin/wallet/transactions').then((r) => (r.ok ? r.json() : { transactions: [] })).catch(() => ({ transactions: [] })) : Promise.resolve({ transactions: [] }),
+        isAdminSession ? authFetch('/api/admin/feedback').then((r) => (r.ok ? r.json() : { feedback: [] })).catch(() => ({ feedback: [] })) : Promise.resolve({ feedback: [] }),
+        isAdminSession ? authFetch('/api/admin/logs').then((r) => (r.ok ? r.json() : { logs: [] })).catch(() => ({ logs: [] })) : Promise.resolve({ logs: [] }),
+        isAdminSession ? authFetch('/api/admin/api-status').then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null),
       ]);
 
       if (metricsRes) setServerMetrics(metricsRes);
+      if (docsRes) setApiDocsData(docsRes);
       if (contactsRes.contacts) setContacts(contactsRes.contacts);
       if (usersRes.users) setUsersList(usersRes.users);
       if (ordersRes.orders) setOrders(ordersRes.orders);
       if (txRes.transactions) setTransactions(txRes.transactions);
       if (fbRes.feedback) setFeedbackList(fbRes.feedback);
       if (logsRes.logs) setAuditLogs(logsRes.logs);
+      if (logsRes.apiLogs) setApiLogs(logsRes.apiLogs);
+      if (apiStatusRes) {
+        setApiStatusData(apiStatusRes);
+        if (apiStatusRes.settings) {
+          setSettingsForm({
+            defaultTextModel: apiStatusRes.settings.defaultTextModel || 'gemini-3.5-flash-lite',
+            fallbackTextModel: apiStatusRes.settings.fallbackTextModel || 'gemini-3.5-flash-lite',
+            ttsModel: apiStatusRes.settings.ttsModel || 'gemini-3.8-flash-lite-tts',
+            rateLimitPerMinute: Number(apiStatusRes.settings.rateLimitPerMinute) || 120,
+            enableWebSearchGrounding: Boolean(apiStatusRes.settings.enableWebSearchGrounding),
+          });
+          if (apiStatusRes.settings.announcement) {
+            setAnnouncement(apiStatusRes.settings.announcement);
+          }
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -182,7 +265,54 @@ export const AdminDashboardPage: React.FC = () => {
 
   useEffect(() => {
     loadDatabaseData();
-  }, []);
+  }, [isAdminSession]);
+
+  const handleAdminUnlockSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminAuthError(null);
+    setAdminAuthBusy(true);
+    try {
+      const endpoint =
+        adminStatusMode === 'setup_required' ? '/api/auth/admin-bootstrap' : '/api/auth/admin-login';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode: adminPasscode, email: adminEmail }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminAuthError(data.error || 'Admin authentication failed.');
+        return;
+      }
+      setAuthSession(data.user, data.token);
+      setAdminPasscode('');
+      setAdminStatusMode('bootstrapped');
+      showNotification('Administrator session unlocked cleanly.');
+    } catch {
+      setAdminAuthError('Network error reaching admin authentication gateway.');
+    } finally {
+      setAdminAuthBusy(false);
+    }
+  };
+
+  const downloadWithAuth = async (url: string, filename: string) => {
+    try {
+      const res = await authFetch(url);
+      if (!res.ok) {
+        showNotification('Admin session expired. Unlock admin dashboard to export.');
+        return;
+      }
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
+    } catch {
+      showNotification('Download failed.');
+    }
+  };
 
   useEffect(() => {
     if (currentRoute === 'admin-users') {
@@ -197,7 +327,7 @@ export const AdminDashboardPage: React.FC = () => {
   // Contact operations
   const updateContactStatus = async (id: string, status: 'unread' | 'read' | 'replied' | 'archived') => {
     try {
-      await fetch(`/api/admin/contacts/${id}`, {
+      await authFetch(`/api/admin/contacts/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
@@ -211,7 +341,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   const deleteContact = async (id: string) => {
     try {
-      await fetch(`/api/admin/contacts/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/admin/contacts/${id}`, { method: 'DELETE' });
       setContacts((prev) => prev.filter((c) => c.id !== id));
       if (selectedContact?.id === id) setSelectedContact(null);
       showNotification(`Ticket ${id} deleted.`);
@@ -225,7 +355,7 @@ export const AdminDashboardPage: React.FC = () => {
     e.preventDefault();
     if (!newUserData.name || !newUserData.email) return;
     try {
-      const res = await fetch('/api/admin/users', {
+      const res = await authFetch('/api/admin/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(newUserData),
@@ -244,7 +374,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   const deleteUser = async (id: string, name: string) => {
     try {
-      await fetch(`/api/admin/users/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/admin/users/${id}`, { method: 'DELETE' });
       setUsersList((prev) => prev.filter((u) => u.id !== id));
       showNotification(`User ${name} removed.`);
     } catch (err) {
@@ -255,7 +385,7 @@ export const AdminDashboardPage: React.FC = () => {
   const refillCredits = async (id: string, currentCredits: number) => {
     const updatedCredits = currentCredits + 1000;
     try {
-      await fetch(`/api/admin/users/${id}`, {
+      await authFetch(`/api/admin/users/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ credits: updatedCredits }),
@@ -270,7 +400,7 @@ export const AdminDashboardPage: React.FC = () => {
   // Order operations
   const updateOrderStatus = async (id: string, status: 'pending' | 'in_progress' | 'completed' | 'cancelled') => {
     try {
-      await fetch(`/api/admin/orders/${id}`, {
+      await authFetch(`/api/admin/orders/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
@@ -284,7 +414,7 @@ export const AdminDashboardPage: React.FC = () => {
 
   const deleteOrder = async (id: string) => {
     try {
-      await fetch(`/api/admin/orders/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/admin/orders/${id}`, { method: 'DELETE' });
       setOrders((prev) => prev.filter((o) => o.id !== id));
       showNotification(`Order ${id} deleted.`);
     } catch (err) {
@@ -308,7 +438,7 @@ export const AdminDashboardPage: React.FC = () => {
   // Payout operations
   const updatePayoutStatus = async (id: string, status: 'completed' | 'rejected') => {
     try {
-      await fetch(`/api/admin/wallet/transactions/${id}`, {
+      await authFetch(`/api/admin/wallet/transactions/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
@@ -321,12 +451,12 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  // Test AI Connection
+  // Test AI & TTS Connections
   const testAiConnection = async () => {
     setTestingAi(true);
     setAiTestResult(null);
     try {
-      const res = await fetch('/api/admin/test-ai-connection', { method: 'POST' });
+      const res = await authFetch('/api/admin/test-ai-connection', { method: 'POST' });
       const data = await res.json();
       setAiTestResult(data);
     } catch (err: any) {
@@ -339,6 +469,43 @@ export const AdminDashboardPage: React.FC = () => {
       });
     } finally {
       setTestingAi(false);
+    }
+  };
+
+  const testTtsConnection = async () => {
+    setTestingTts(true);
+    setTtsTestResult(null);
+    try {
+      const res = await authFetch('/api/admin/test-tts', { method: 'POST' });
+      const data = await res.json();
+      setTtsTestResult(data);
+    } catch (err: any) {
+      setTtsTestResult({
+        success: false,
+        status: 'Connection Error',
+        error: err.message,
+      });
+    } finally {
+      setTestingTts(false);
+    }
+  };
+
+  const savePlatformSettings = async (extraPatch: Record<string, any> = {}) => {
+    setSavingSettings(true);
+    try {
+      const res = await authFetch('/api/admin/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...settingsForm, announcement, ...extraPatch }),
+      });
+      if (res.ok) {
+        showNotification('Platform API settings saved to persistent server storage.');
+        loadDatabaseData();
+      } else {
+        showNotification('Unable to save settings. Check admin authorization.');
+      }
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -376,16 +543,27 @@ export const AdminDashboardPage: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
-            <button
-              onClick={loadDatabaseData}
-              disabled={loading}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
-              title="Refresh database records"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-rose-400 ${loading ? 'animate-spin' : ''}`} />
-              <span>Sync Database</span>
-            </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdminSession && (
+              <>
+                <button
+                  onClick={loadDatabaseData}
+                  disabled={loading}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  title="Refresh database records"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 text-rose-400 ${loading ? 'animate-spin' : ''}`} />
+                  <span>Sync Database</span>
+                </button>
+                <button
+                  onClick={() => downloadWithAuth('/api/admin/backup', `zaynoor-backup-${Date.now()}.json`)}
+                  className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-colors"
+                >
+                  <Database className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Backup JSON</span>
+                </button>
+              </>
+            )}
             <button
               onClick={() => setCurrentRoute('admin-ads')}
               className="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-colors"
@@ -400,8 +578,86 @@ export const AdminDashboardPage: React.FC = () => {
               <TrendingUp className="w-3.5 h-3.5 text-blue-400" />
               <span>SEO Audit</span>
             </button>
+            {isAdminSession && (
+              <button
+                onClick={logout}
+                className="px-3.5 py-2 rounded-xl bg-rose-950/60 border border-rose-500/40 hover:bg-rose-600 text-xs font-semibold text-rose-200 hover:text-white flex items-center gap-1.5 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Lock Admin</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* ADMIN SECURITY GATE WHEN UNLOCKED SESSION IS ABSENT */}
+        {!isAdminSession ? (
+          <div className="max-w-md mx-auto bg-slate-900/90 border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-5">
+            <div className="w-12 h-12 rounded-2xl bg-rose-600/20 border border-rose-500/40 flex items-center justify-center text-rose-400">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="text-xl font-black text-white">
+                {adminStatusMode === 'setup_required'
+                  ? 'First-Run Admin Setup'
+                  : 'Administrator Authentication Required'}
+              </h2>
+              <p className="text-xs text-slate-400 mt-1">
+                {adminStatusMode === 'setup_required'
+                  ? 'Set your private administrator passcode (6+ characters) to claim ownership and unlock database, API telemetry, and payout controls.'
+                  : 'Enter your administrator passcode to unlock protected database records, API controls, and payout approvals.'}
+              </p>
+            </div>
+
+            {adminAuthError && (
+              <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                <span>{adminAuthError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleAdminUnlockSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-400 mb-1">Admin Email</label>
+                <input
+                  type="email"
+                  required
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-rose-500"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-400 mb-1">
+                  {adminStatusMode === 'setup_required' ? 'Create Admin Passcode (6+ chars)' : 'Admin Passcode'}
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    required
+                    minLength={adminStatusMode === 'setup_required' ? 6 : 1}
+                    value={adminPasscode}
+                    onChange={(e) => setAdminPasscode(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2.5 text-white focus:outline-none focus:border-rose-500"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={adminAuthBusy || adminStatusMode === 'loading'}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {adminAuthBusy && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {adminStatusMode === 'setup_required' ? 'Claim Admin & Unlock Console' : 'Unlock Admin Console'}
+                </span>
+              </button>
+            </form>
+          </div>
+        ) : (
+          <>
 
         {/* Floating Notification */}
         {notification && (
@@ -586,10 +842,11 @@ export const AdminDashboardPage: React.FC = () => {
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-rose-500 resize-none h-20"
                 />
                 <button
-                  onClick={() => showNotification('Announcement broadcasted across all active sessions.')}
-                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors"
+                  onClick={() => savePlatformSettings({ announcement })}
+                  disabled={savingSettings}
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
                 >
-                  Broadcast Announcement
+                  {savingSettings ? 'Saving...' : 'Broadcast & Save Announcement'}
                 </button>
               </div>
 
@@ -700,14 +957,13 @@ export const AdminDashboardPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                <a
-                  href="/api/admin/contacts/export"
-                  download="zaynoor-contacts.csv"
+                <button
+                  onClick={() => downloadWithAuth('/api/admin/contacts/export', 'zaynoor-contacts.csv')}
                   className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-colors"
                 >
                   <Download className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Export CSV</span>
-                </a>
+                </button>
               </div>
             </div>
 
@@ -850,14 +1106,13 @@ export const AdminDashboardPage: React.FC = () => {
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add New User</span>
                 </button>
-                <a
-                  href="/api/admin/users/export"
-                  download="zaynoor-users.csv"
+                <button
+                  onClick={() => downloadWithAuth('/api/admin/users/export', 'zaynoor-users.csv')}
                   className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5 text-blue-400" />
                   <span>Export CSV</span>
-                </a>
+                </button>
               </div>
             </div>
 
@@ -996,14 +1251,13 @@ export const AdminDashboardPage: React.FC = () => {
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">Project Bookings &amp; Custom Orders</h3>
-              <a
-                href="/api/admin/orders/export"
-                download="zaynoor-orders.csv"
+              <button
+                onClick={() => downloadWithAuth('/api/admin/orders/export', 'zaynoor-orders.csv')}
                 className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5 text-purple-400" />
                 <span>Export CSV</span>
-              </a>
+              </button>
             </div>
 
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
@@ -1065,14 +1319,13 @@ export const AdminDashboardPage: React.FC = () => {
           <div className="space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white">Cashout Ledger &amp; Approvals</h3>
-              <a
-                href="/api/admin/wallet/export"
-                download="zaynoor-transactions.csv"
+              <button
+                onClick={() => downloadWithAuth('/api/admin/wallet/export', 'zaynoor-transactions.csv')}
                 className="px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5 text-emerald-400" />
                 <span>Export CSV</span>
-              </a>
+              </button>
             </div>
 
             <div className="bg-slate-900/60 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
@@ -1170,90 +1423,298 @@ export const AdminDashboardPage: React.FC = () => {
           </div>
         )}
 
-        {/* TAB 7: PROVIDERS & TEST */}
+        {/* TAB 7: PROVIDERS, API CONFIGURATION, TELEMETRY & TESTS */}
         {activeTab === 'providers' && (
-          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-bold text-white text-sm">Configured AI &amp; Voice Providers</h3>
-                <p className="text-slate-400 text-xs">Verify live API connections and round-trip latency</p>
+          <div className="space-y-6">
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-bold text-white text-sm">API Configuration, Live Connections &amp; Telemetry</h3>
+                  <p className="text-slate-400 text-xs">
+                    Verify live Gemini Text, Neural TTS, Audio Transcription, and Translation API health. Set secret keys safely via server Settings &gt; Secrets.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={testAiConnection}
+                    disabled={testingAi}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${testingAi ? 'animate-spin' : ''}`} />
+                    <span>{testingAi ? 'Testing Gemini Text...' : 'Test Gemini Text'}</span>
+                  </button>
+                  <button
+                    onClick={testTtsConnection}
+                    disabled={testingTts}
+                    className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Volume2 className={`w-3.5 h-3.5 text-rose-400 ${testingTts ? 'animate-pulse' : ''}`} />
+                    <span>{testingTts ? 'Testing Neural TTS...' : 'Test Gemini Voice TTS'}</span>
+                  </button>
+                </div>
               </div>
-              <button
-                onClick={testAiConnection}
-                disabled={testingAi}
-                className="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 hover:from-rose-500 hover:to-red-500 text-white font-bold text-xs flex items-center gap-1.5 shadow-md disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${testingAi ? 'animate-spin' : ''}`} />
-                <span>{testingAi ? 'Testing Cluster...' : 'Test AI Gateway'}</span>
-              </button>
+
+              {aiTestResult && (
+                <div
+                  className={`p-4 rounded-xl border text-xs space-y-1.5 ${
+                    aiTestResult.success
+                      ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                      : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span>● Gemini Text Status: {aiTestResult.status}</span>
+                    <span>Latency: {aiTestResult.latencyMs} ms</span>
+                  </div>
+                  <p className="font-mono text-[11px] opacity-80">Model: {aiTestResult.model}</p>
+                  {aiTestResult.response && (
+                    <p className="font-mono text-[11px] bg-slate-950 p-2 rounded border border-slate-800">
+                      Response: {aiTestResult.response}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {ttsTestResult && (
+                <div
+                  className={`p-4 rounded-xl border text-xs space-y-1 ${
+                    ttsTestResult.success
+                      ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
+                      : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between font-bold">
+                    <span>● Gemini TTS Status: {ttsTestResult.status}</span>
+                    {ttsTestResult.latencyMs !== undefined && <span>Latency: {ttsTestResult.latencyMs} ms</span>}
+                  </div>
+                  <p className="font-mono text-[11px] opacity-80">
+                    Model: {ttsTestResult.model || 'gemini-3.8-flash-lite-tts'}
+                    {ttsTestResult.bytes ? ` • WAV Bytes: ${ttsTestResult.bytes.toLocaleString()}` : ''}
+                    {ttsTestResult.error ? ` • ${ttsTestResult.error}` : ''}
+                  </p>
+                </div>
+              )}
+
+              {/* Live Usage Counters */}
+              {apiStatusData?.usage && (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                    <span className="text-slate-400 text-[11px]">Total API Calls</span>
+                    <div className="text-xl font-black text-white mt-0.5">
+                      {apiStatusData.usage.totalRequests}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                    <span className="text-slate-400 text-[11px]">Est. Tokens</span>
+                    <div className="text-xl font-black text-emerald-400 mt-0.5">
+                      {Number(apiStatusData.usage.totalTokensEstimated || 0).toLocaleString()}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                    <span className="text-slate-400 text-[11px]">Avg Latency</span>
+                    <div className="text-xl font-black text-blue-400 mt-0.5">
+                      {apiStatusData.usage.totalRequests
+                        ? `${Math.round(apiStatusData.usage.totalLatencyMs / apiStatusData.usage.totalRequests)} ms`
+                        : '0 ms'}
+                    </div>
+                  </div>
+                  <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+                    <span className="text-slate-400 text-[11px]">TTS / STT / Translate</span>
+                    <div className="text-sm font-black text-rose-400 mt-1 font-mono">
+                      {apiStatusData.usage.ttsRequests} / {apiStatusData.usage.sttRequests} / {apiStatusData.usage.translateRequests}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Connected Services Checklist */}
+              <div className="space-y-2.5 text-xs">
+                {(apiStatusData?.services || []).map((svc: any) => (
+                  <div
+                    key={svc.id}
+                    className="p-4 bg-slate-950 border border-slate-800 rounded-xl flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div>
+                      <h4 className="font-bold text-white">{svc.name}</h4>
+                      <p className="text-slate-400 text-[11px] font-mono">
+                        Models: {(svc.models || []).join(', ')}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-1 rounded-full font-bold border ${
+                        svc.configured
+                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                          : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                      }`}
+                    >
+                      {svc.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {/* Environment Readiness Badges (No raw secret inputs in UI) */}
+              {apiStatusData?.envChecklist && (
+                <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl space-y-2 text-xs">
+                  <div className="font-bold text-white">Server Environment Secrets Readiness</div>
+                  <div className="flex flex-wrap gap-2">
+                    {Object.entries(apiStatusData.envChecklist).map(([key, configured]) => (
+                      <span
+                        key={key}
+                        className={`px-2.5 py-1 rounded-lg font-mono text-[11px] border ${
+                          configured
+                            ? 'bg-emerald-950/60 text-emerald-300 border-emerald-700/50'
+                            : 'bg-slate-900 text-slate-400 border-slate-700'
+                        }`}
+                      >
+                        {key}: {configured ? 'CONFIGURED' : 'UNSET'}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
-            {aiTestResult && (
-              <div
-                className={`p-4 rounded-xl border text-xs space-y-1.5 ${
-                  aiTestResult.success
-                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200'
-                    : 'bg-rose-950/40 border-rose-500/40 text-rose-200'
-                }`}
-              >
-                <div className="flex items-center justify-between font-bold">
-                  <span>● Gateway Status: {aiTestResult.status}</span>
-                  <span>Latency: {aiTestResult.latencyMs} ms</span>
+            {/* Platform Settings Editor */}
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-white text-sm">Model Routing, Rate Limits &amp; Fallback Settings</h3>
+                <button
+                  onClick={() => savePlatformSettings()}
+                  disabled={savingSettings}
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savingSettings ? 'Saving...' : 'Save Settings'}</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-slate-400 mb-1">Default Model</label>
+                  <select
+                    value={settingsForm.defaultTextModel}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, defaultTextModel: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2 text-white"
+                  >
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                    <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+                  </select>
                 </div>
-                <p className="font-mono text-[11px] opacity-80">Model: {aiTestResult.model}</p>
-                {aiTestResult.response && (
-                  <p className="font-mono text-[11px] bg-slate-950 p-2 rounded border border-slate-800">
-                    Response: {aiTestResult.response}
-                  </p>
-                )}
+                <div>
+                  <label className="block text-slate-400 mb-1">Fallback Model</label>
+                  <select
+                    value={settingsForm.fallbackTextModel}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, fallbackTextModel: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2 text-white"
+                  >
+                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                    <option value="gemini-4-hydrogen">gemini-4-hydrogen</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">TTS Model</label>
+                  <select
+                    value={settingsForm.ttsModel}
+                    onChange={(e) => setSettingsForm({ ...settingsForm, ttsModel: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2 text-white"
+                  >
+                    <option value="gemini-3.8-flash-lite-tts">gemini-3.8-flash-lite-tts</option>
+                    <option value="gemini-3.8-flash-tts">gemini-3.8-flash-tts</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">Rate Limit / Min</label>
+                  <input
+                    type="number"
+                    min={20}
+                    max={1000}
+                    value={settingsForm.rateLimitPerMinute}
+                    onChange={(e) =>
+                      setSettingsForm({ ...settingsForm, rateLimitPerMinute: Number(e.target.value) || 120 })
+                    }
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-2 text-white font-mono"
+                  />
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 text-slate-300 cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={settingsForm.enableWebSearchGrounding}
+                  onChange={(e) =>
+                    setSettingsForm({ ...settingsForm, enableWebSearchGrounding: e.target.checked })
+                  }
+                  className="accent-rose-500"
+                />
+                <span>Enable Google Search Grounding globally for chat answers</span>
+              </label>
+            </div>
+
+            {/* API Documentation Summary */}
+            {apiDocsData?.endpoints && (
+              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-3 text-xs">
+                <h3 className="font-bold text-white text-sm">REST API Endpoint Reference (v{apiDocsData.version})</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {apiDocsData.endpoints.map((ep: any, i: number) => (
+                    <div key={i} className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-rose-600/20 text-rose-300 font-mono text-[10px] font-bold shrink-0">
+                        {ep.method}
+                      </span>
+                      <div>
+                        <div className="font-mono text-white font-semibold">{ep.path}</div>
+                        <div className="text-[11px] text-slate-400">{ep.description}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
-
-            <div className="space-y-3 text-xs">
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-white">Google Gemini GenAI SDK</h4>
-                  <p className="text-slate-400 text-[11px]">Models: gemini-4-hydrogen (Pro), gemini-3.5-flash-lite (Free)</p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 font-bold">
-                  Primary Engine
-                </span>
-              </div>
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between">
-                <div>
-                  <h4 className="font-bold text-white">Multilingual Speech &amp; Voice Synthesis</h4>
-                  <p className="text-slate-400 text-[11px]">Urdu (PK), English (US), Arabic, Roman Urdu, Hindi</p>
-                </div>
-                <span className="px-2.5 py-1 rounded-full bg-purple-500/20 text-purple-400 border border-purple-500/30 font-bold">
-                  Natural Voice Mode Active
-                </span>
-              </div>
-            </div>
           </div>
         )}
 
-        {/* TAB 8: AUDIT LOGS */}
+        {/* TAB 8: AUDIT LOGS & API REQUEST LOGS */}
         {activeTab === 'logs' && (
-          <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 font-mono text-xs text-slate-300 space-y-2 max-h-[500px] overflow-y-auto">
-            {auditLogs.map((log) => (
-              <div key={log.id} className="flex items-start gap-2 border-b border-slate-900 pb-1.5">
-                <span className="text-slate-500 text-[10px] shrink-0">[{log.timestamp.slice(11, 19)}]</span>
-                <span
-                  className={`text-[10px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
-                    log.level === 'error'
-                      ? 'bg-rose-950 text-rose-400 border border-rose-800'
-                      : log.level === 'warn'
-                      ? 'bg-amber-950 text-amber-400 border border-amber-800'
-                      : 'bg-slate-900 text-emerald-400 border border-slate-800'
-                  }`}
-                >
-                  {log.action}
-                </span>
-                <span className="text-slate-400 text-[11px] shrink-0">({log.actor}):</span>
-                <span className="text-slate-200">{log.details}</span>
+          <div className="space-y-4">
+            {apiLogs.length > 0 && (
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 font-mono text-xs text-slate-300 space-y-2 max-h-[260px] overflow-y-auto">
+                <div className="text-[11px] font-bold text-rose-400 uppercase mb-2">Recent AI / Voice API Telemetry</div>
+                {apiLogs.map((l: any, idx: number) => (
+                  <div key={idx} className="flex flex-wrap items-center gap-2 border-b border-slate-900 pb-1">
+                    <span className="text-slate-500 text-[10px]">[{String(l.timestamp).slice(11, 19)}]</span>
+                    <span className={`text-[10px] px-1.5 rounded ${l.statusCode < 400 ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'}`}>
+                      {l.statusCode}
+                    </span>
+                    <span className="text-white">{l.endpoint}</span>
+                    <span className="text-slate-400">{l.latencyMs}ms</span>
+                    {l.model && <span className="text-blue-400">{l.model}</span>}
+                    {l.error && <span className="text-rose-400 truncate max-w-md">{l.error}</span>}
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
+
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 font-mono text-xs text-slate-300 space-y-2 max-h-[420px] overflow-y-auto">
+              {auditLogs.map((log) => (
+                <div key={log.id} className="flex items-start gap-2 border-b border-slate-900 pb-1.5">
+                  <span className="text-slate-500 text-[10px] shrink-0">[{log.timestamp.slice(11, 19)}]</span>
+                  <span
+                    className={`text-[10px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
+                      log.level === 'error'
+                        ? 'bg-rose-950 text-rose-400 border border-rose-800'
+                        : log.level === 'warn'
+                        ? 'bg-amber-950 text-amber-400 border border-amber-800'
+                        : 'bg-slate-900 text-emerald-400 border border-slate-800'
+                    }`}
+                  >
+                    {log.action}
+                  </span>
+                  <span className="text-slate-400 text-[11px] shrink-0">({log.actor}):</span>
+                  <span className="text-slate-200">{log.details}</span>
+                </div>
+              ))}
+            </div>
           </div>
+        )}
+          </>
         )}
       </div>
     </div>

@@ -1,12 +1,12 @@
 {
   "version": "2.4.0",
-  "lastUpdated": "2026-12-07T21:29:31.334Z",
+  "lastUpdated": "2026-12-11T02:45:50.747Z",
   "users": [
     {
       "id": "usr_admin_1",
       "name": "Zaynoor Architect",
       "email": "architect@zaynoor.ai",
-      "passwordHash": "admin123",
+      "passwordHash": "scrypt:43ed2dac8f546bf3929363640a523069:27521fd2ab78a675be98a49c02999956ab72286c70b7404e0df19f210450ee1d20a4c1a2d771f808de1dc0e47a74d0d7aeddf097efa0c239a1c9637d4f67cfd9",
       "role": "admin",
       "tier": "Enterprise",
       "credits": 9850,
@@ -18,7 +18,7 @@
       "id": "usr_tariq_2",
       "name": "Tariq Hussain",
       "email": "tariq@example.com",
-      "passwordHash": "user123",
+      "passwordHash": "scrypt:9e294c9dc0a7e8534ee9afb608a6da5e:bbd04fa218ab93601877083f6dc5db1e9db81f3e65dbfd4bd24b40b0421b7ef2a27572a34a912cca85b56af56fc29a8cd9a0e2bb8832f8a74141cf944f3fab75",
       "role": "user",
       "tier": "Pro",
       "credits": 4200,
@@ -30,7 +30,7 @@
       "id": "usr_sara_3",
       "name": "Sara Khan",
       "email": "sara.k@domain.org",
-      "passwordHash": "user123",
+      "passwordHash": "scrypt:cef416acdf65ff7cfc47be04e28e67c4:0942e7e3da3e28d8efbbef3db5bd60a94ccb03e3a72a45013da2da50e69a24b2b5734b02f41f605824f9af114629e122f006674939b0e5417459ddd5ace09f36",
       "role": "user",
       "tier": "Free",
       "credits": 750,
@@ -237,5 +237,60 @@
       "level": "info",
       "timestamp": "2026-12-07T21:29:31.334Z"
     }
-  ]
+  ],
+  "conversations": [],
+  "userPreferences": {},
+  "apiUsage": {
+    "totalRequests": 3,
+    "totalTokensEstimated": 186,
+    "totalErrors": 0,
+    "totalChatCalls": 1,
+    "totalTtsCalls": 1,
+    "totalSttCalls": 0,
+    "totalTranslations": 1,
+    "totalLatencyMs": 9427,
+    "recentApiLogs": [
+      {
+        "endpoint": "/api/translate",
+        "method": "POST",
+        "statusCode": 200,
+        "latencyMs": 1160,
+        "model": "gemini-3.5-flash-lite",
+        "language": "auto->ur",
+        "id": "API-150747-oxy",
+        "timestamp": "2026-12-11T02:45:50.747Z"
+      },
+      {
+        "endpoint": "/api/voice/synthesize",
+        "method": "POST",
+        "statusCode": 200,
+        "latencyMs": 2220,
+        "model": "gemini-3.8-flash-lite-tts",
+        "language": "en",
+        "id": "API-149579-xo8",
+        "timestamp": "2026-12-11T02:45:49.579Z"
+      },
+      {
+        "endpoint": "/api/chat",
+        "method": "POST",
+        "statusCode": 200,
+        "latencyMs": 6047,
+        "model": "gemini-4-hydrogen",
+        "language": "roman-ur",
+        "tokensEstimated": 186,
+        "id": "API-147352-532",
+        "timestamp": "2026-12-11T02:45:47.352Z"
+      }
+    ]
+  },
+  "platformSettings": {
+    "defaultTextModel": "gemini-4-hydrogen",
+    "fallbackTextModel": "gemini-3.5-flash-lite",
+    "ttsModel": "gemini-3.8-flash-lite-tts",
+    "sttModel": "gemini-3.5-transcribe",
+    "defaultLanguage": "auto",
+    "rateLimitPerMinute": 120,
+    "enableWebSearchGrounding": false,
+    "announcement": "Zaynoor AI Multilingual Voice Conversation, Gemini TTS/STT & Enterprise Security Active."
+  }
 }
