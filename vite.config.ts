@@ -33,6 +33,29 @@ export default defineConfig(() => {
           theme_color: '#990011',
           background_color: '#090d16',
           categories: ['productivity', 'utilities', 'developer tools'],
+          shortcuts: [
+            {
+              name: 'AI Voice Chat',
+              short_name: 'Voice AI',
+              description: 'Open Zaynoor multilingual AI voice assistant',
+              url: '/chat',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Pix Studio',
+              short_name: 'Pix',
+              description: 'Create AI images, logos, and posters',
+              url: '/image-generator',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Wallet',
+              short_name: 'Wallet',
+              description: 'Manage earnings, deposits, and cashouts',
+              url: '/wallet',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

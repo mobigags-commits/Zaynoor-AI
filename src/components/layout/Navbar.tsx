@@ -215,9 +215,7 @@ export const Navbar: React.FC = () => {
           </button>
 
           {/* Install PWA App Button */}
-          <div className="hidden sm:block">
-            <PWAInstallButton compact />
-          </div>
+          <PWAInstallButton compact />
 
           {/* Admin link */}
           <button

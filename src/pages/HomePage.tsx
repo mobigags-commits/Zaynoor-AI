@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
+import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import {
   Sparkles,
   ArrowRight,
@@ -585,6 +586,55 @@ export const HomePage: React.FC = () => {
       <div className="max-w-7xl mx-auto px-4 py-8">
         <AdBanner placement="inContent" />
       </div>
+
+      {/* Official Zaynoor AI Mobile & Desktop App Showcase */}
+      <section className="max-w-7xl mx-auto px-4 pb-8">
+        <div className="relative overflow-hidden rounded-3xl border border-rose-500/30 bg-gradient-to-br from-slate-900/95 via-rose-950/60 to-slate-950/95 p-6 sm:p-10 shadow-2xl">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+            <div className="lg:col-span-8 space-y-3">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-300 text-xs font-bold uppercase tracking-wider">
+                <Smartphone className="w-3.5 h-3.5 text-rose-400" />
+                <span>{language === 'ur' ? 'آفیشل موبائل اور ڈیسک ٹاپ ایپ' : 'Official Mobile & Desktop App'}</span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-white">
+                {language === 'ur'
+                  ? 'Zaynoor AI کو اپنے فون یا کمپیوٹر پر بطور ایپ انسٹال کریں'
+                  : 'Install Zaynoor AI as a Fast Native-Feel App'}
+              </h2>
+              <p className="text-sm sm:text-base text-rose-100/80 max-w-2xl leading-relaxed">
+                {language === 'ur'
+                  ? 'اینڈرائیڈ، آئی فون اور ڈیسک ٹاپ پر ون کلک انسٹالیشن، آف لائن کیشنگ اور وائس اے آئی تک فوری رسائی۔ یا اینڈرائیڈ اسٹوڈیو کے لیے ویب ویو APK سورس کوڈ تیار کریں۔'
+                  : 'Install Zaynoor AI directly on Android, iOS, or Desktop with offline support and instant full-screen launch—or generate an Android Studio WebView APK wrapper project for any URL.'}
+              </p>
+              <div className="pt-2 flex flex-wrap items-center gap-3">
+                <PWAInstallButton />
+                <button
+                  onClick={() => setCurrentRoute('app-builder')}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 text-xs sm:text-sm font-bold transition-colors"
+                >
+                  <FileCode className="w-4 h-4 text-emerald-400" />
+                  <span>{language === 'ur' ? 'اینڈرائیڈ APK سورس بنائیں' : 'Build Android APK Source'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-4 grid grid-cols-2 gap-3 text-left">
+              <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1">Android / Desktop</p>
+                <p className="text-xs text-slate-300">Chrome / Edge 1-Tap PWA Install & App Shortcuts</p>
+              </div>
+              <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-4">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-rose-400 mb-1">iOS Safari</p>
+                <p className="text-xs text-slate-300">Share &gt; Add to Home Screen with Fullscreen UI</p>
+              </div>
+              <div className="rounded-2xl bg-slate-950/70 border border-slate-800 p-4 col-span-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-amber-400 mb-1">Android Studio APK Export</p>
+                <p className="text-xs text-slate-300">Complete Kotlin WebView + Microphone Permission Wrapper for Play Store builds</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Call to action */}
       <section className="py-20 px-4 text-center max-w-4xl mx-auto">
