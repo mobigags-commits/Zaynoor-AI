@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { PlanTierBanner } from '../components/common/PlanTierBanner';
@@ -7,31 +7,98 @@ import {
   Search,
   CheckCircle2,
   AlertTriangle,
-  FileCode,
-  Globe,
-  Sparkles,
-  Bot,
-  HelpCircle,
-  ShieldCheck,
+  Copy,
+  Check,
   RefreshCw,
   ExternalLink,
 } from 'lucide-react';
 
+interface SitemapLiveCheck {
+  loading: boolean;
+  statusCode: number | null;
+  contentType: string;
+  isValidXml: boolean;
+  urlCount: number;
+  robotsOk: boolean;
+  error: string | null;
+}
+
 export const SEOAuditPage: React.FC = () => {
   const { language, isPro, openUpgradeModal } = useApp();
-  const [targetUrl, setTargetUrl] = useState('https://zaynoor.ai');
+  const [targetUrl, setTargetUrl] = useState(
+    typeof window !== 'undefined' ? window.location.origin : 'https://zaynoor.ai'
+  );
   const [contentToAudit, setContentToAudit] = useState(
     'Zaynoor AI is an autonomous creative and engineering platform allowing users to generate responsive websites, native Android applications in Jetpack Compose, and 20-minute long cinematic videos.'
   );
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditComplete, setAuditComplete] = useState(true);
+  const [copiedSitemapUrl, setCopiedSitemapUrl] = useState(false);
+  const [sitemapCheck, setSitemapCheck] = useState<SitemapLiveCheck>({
+    loading: true,
+    statusCode: null,
+    contentType: '',
+    isValidXml: false,
+    urlCount: 0,
+    robotsOk: false,
+    error: null,
+  });
+
+  const liveOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://zaynoor.ai';
+  const liveSitemapUrl = `${liveOrigin}/sitemap.xml`;
+  const isPrivatePreviewHost =
+    typeof window !== 'undefined' && window.location.hostname.startsWith('ais-dev-');
+
+  const verifyLiveSitemap = async () => {
+    setSitemapCheck((prev) => ({ ...prev, loading: true, error: null }));
+    try {
+      const [smRes, rbRes] = await Promise.all([
+        fetch('/sitemap.xml', { cache: 'no-store' }),
+        fetch('/robots.txt', { cache: 'no-store' }),
+      ]);
+      const contentType = smRes.headers.get('content-type') || '';
+      const xmlBody = await smRes.text();
+      const robotsBody = await rbRes.text();
+      const isHtml = /^\s*<!doctype\s+html/i.test(xmlBody) || /<html[\s>]/i.test(xmlBody);
+      const isValidXml =
+        smRes.ok &&
+        !isHtml &&
+        (contentType.includes('xml') || xmlBody.trimStart().startsWith('<?xml')) &&
+        xmlBody.includes('<urlset');
+      const urlMatches = xmlBody.match(/<url>/g);
+      setSitemapCheck({
+        loading: false,
+        statusCode: smRes.status,
+        contentType,
+        isValidXml,
+        urlCount: urlMatches ? urlMatches.length : 0,
+        robotsOk: rbRes.ok && robotsBody.includes('Sitemap:'),
+        error: isHtml ? 'Returned HTML instead of XML' : null,
+      });
+    } catch (err: any) {
+      setSitemapCheck({
+        loading: false,
+        statusCode: null,
+        contentType: '',
+        isValidXml: false,
+        urlCount: 0,
+        robotsOk: false,
+        error: err?.message || 'Failed to reach /sitemap.xml',
+      });
+    }
+  };
+
+  useEffect(() => {
+    verifyLiveSitemap();
+  }, []);
 
   const handleRunAudit = () => {
     setIsAuditing(true);
+    verifyLiveSitemap();
     setTimeout(() => {
       setIsAuditing(false);
       setAuditComplete(true);
-    }, 1000);
+    }, 600);
   };
 
   return (
@@ -110,7 +177,7 @@ export const SEOAuditPage: React.FC = () => {
                 />
                 <button
                   onClick={() => {
-                    if (!isPro && targetUrl.trim() !== 'https://zaynoor.ai') {
+                    if (!isPro && targetUrl.trim() !== liveOrigin && targetUrl.trim() !== 'https://zaynoor.ai') {
                       openUpgradeModal('Custom Domain Deep GEO/AEO/EAO Audit');
                       return;
                     }
@@ -125,6 +192,78 @@ export const SEOAuditPage: React.FC = () => {
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Live Sitemap & Google Search Console Diagnostics */}
+        <div className="bg-slate-900/70 border border-emerald-500/30 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                {sitemapCheck.isValidXml ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-amber-400" />
+                )}
+                <span>Live XML Sitemap &amp; Search Console Health Check</span>
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                {language === 'ur'
+                  ? 'گوگل سرچ کنسول میں XML سائیٹ میپ کی تصدیق اور HTML/404 ایررز سے بچاؤ'
+                  : 'Verifies /sitemap.xml returns HTTP 200 application/xml (never HTML or 404)'}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(liveSitemapUrl);
+                  setCopiedSitemapUrl(true);
+                  setTimeout(() => setCopiedSitemapUrl(false), 2000);
+                }}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 flex items-center gap-1.5"
+              >
+                {copiedSitemapUrl ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedSitemapUrl ? 'Copied Sitemap URL' : 'Copy Sitemap URL'}</span>
+              </button>
+              <button
+                onClick={verifyLiveSitemap}
+                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white flex items-center gap-1.5"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${sitemapCheck.loading ? 'animate-spin' : ''}`} />
+                <span>Re-Test XML</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <p className="text-[10px] text-slate-400 uppercase font-semibold">HTTP Status</p>
+              <p className={`font-bold mt-0.5 ${sitemapCheck.statusCode === 200 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {sitemapCheck.loading ? 'Checking...' : sitemapCheck.statusCode ? `${sitemapCheck.statusCode} OK` : 'Error'}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <p className="text-[10px] text-slate-400 uppercase font-semibold">Format / MIME</p>
+              <p className={`font-bold mt-0.5 truncate ${sitemapCheck.isValidXml ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {sitemapCheck.loading ? 'Checking...' : sitemapCheck.isValidXml ? 'Valid XML (Not HTML)' : (sitemapCheck.error || 'Invalid')}
+              </p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <p className="text-[10px] text-slate-400 uppercase font-semibold">Indexed URLs</p>
+              <p className="font-bold text-white mt-0.5">{sitemapCheck.urlCount} routes</p>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-950 border border-slate-800">
+              <p className="text-[10px] text-slate-400 uppercase font-semibold">robots.txt</p>
+              <p className={`font-bold mt-0.5 ${sitemapCheck.robotsOk ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {sitemapCheck.robotsOk ? 'Valid + Sitemap Linked' : 'Check Pending'}
+              </p>
+            </div>
+          </div>
+
+          {isPrivatePreviewHost && (
+            <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+              Note: You are currently on a private AI Studio editor preview URL (<code className="font-mono">ais-dev-*</code>), which redirects unauthenticated crawlers to login HTML. Always submit your published custom domain or Vercel production URL&#39;s <code className="font-mono">/sitemap.xml</code> in Google Search Console.
+            </div>
+          )}
         </div>
 
         {/* 4 Optimization Modules Display */}

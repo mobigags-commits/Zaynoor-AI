@@ -2498,57 +2498,97 @@ app.get('/api/docs', (_req: Request, res: Response) => {
   });
 });
 
-// 11. Dynamic XML Sitemap route for SEO
-app.get('/sitemap.xml', (req: Request, res: Response) => {
-  const host = req.get('host') || 'zaynoor.ai';
-  const isHttps = req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' || !host.includes('localhost');
+// 11. Dynamic XML Sitemap, Sitemap Index & Robots routes for SEO
+const resolvePublicBaseUrl = (req: Request): string => {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const forwardedHost = (req.get('x-forwarded-host') || '').split(',')[0].trim();
+  const host = forwardedHost || req.get('host') || 'zaynoor.ai';
+  if (configured && (host.includes('localhost') || host.startsWith('127.0.0.1'))) {
+    return configured;
+  }
+  const forwardedProto = (req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  const isHttps = req.secure || forwardedProto === 'https' || !host.includes('localhost');
   const proto = isHttps ? 'https' : 'http';
-  const baseUrl = host.includes('localhost') ? 'https://zaynoor.ai' : `${proto}://${host}`;
+  if (host.includes('localhost') || host.startsWith('127.0.0.1')) {
+    return 'https://zaynoor.ai';
+  }
+  return `${proto}://${host}`;
+};
 
-  const routes = [
-    '', '/chat', '/explore-tools', '/models', '/writing', '/rewriter', '/grammar',
-    '/translator', '/summarizer', '/blog-writer', '/email-writer', '/social-media',
-    '/image-generator', '/image-editor', '/background-remover', '/logo-maker',
-    '/poster-maker', '/video-generator', '/long-video-studio', '/video-editor',
-    '/voice-assistant', '/tts', '/stt', '/transcription', '/pdf-assistant',
-    '/document-analyzer', '/file-qa', '/coding-assistant', '/debugger',
-    '/website-builder', '/app-builder', '/preview-workspace', '/code-editor',
-    '/deployment-center', '/research-assistant', '/web-search', '/math-assistant',
-    '/data-studio', '/spreadsheet-assistant', '/presentation-maker', '/prompt-library',
-    '/custom-agents', '/knowledge-base', '/pricing', '/subscription', '/help',
-    '/contact', '/faq', '/about', '/privacy', '/terms', '/cookie-policy',
-    '/safety-policy', '/disclaimer', '/blog', '/wallet', '/earning-hub',
-    '/vercel-deploy', '/seo-audit'
-  ];
+const PUBLIC_SITEMAP_ROUTES = [
+  '/', '/chat', '/explore-tools', '/models', '/writing', '/rewriter', '/grammar',
+  '/translator', '/summarizer', '/blog-writer', '/email-writer', '/social-media',
+  '/image-generator', '/image-editor', '/background-remover', '/logo-maker',
+  '/poster-maker', '/video-generator', '/long-video-studio', '/video-editor',
+  '/voice-assistant', '/tts', '/stt', '/transcription', '/pdf-assistant',
+  '/document-analyzer', '/file-qa', '/coding-assistant', '/debugger',
+  '/website-builder', '/app-builder', '/preview-workspace', '/code-editor',
+  '/deployment-center', '/research-assistant', '/web-search', '/math-assistant',
+  '/data-studio', '/spreadsheet-assistant', '/presentation-maker', '/prompt-library',
+  '/custom-agents', '/knowledge-base', '/pricing', '/subscription', '/help',
+  '/contact', '/faq', '/about', '/privacy', '/terms', '/cookie-policy',
+  '/safety-policy', '/disclaimer', '/blog', '/wallet', '/earning-hub',
+  '/vercel-deploy', '/seo-audit',
+];
 
+const sendUrlsetSitemap = (req: Request, res: Response) => {
+  const baseUrl = resolvePublicBaseUrl(req);
   const today = new Date().toISOString().split('T')[0];
 
   const sitemapXml = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${routes
-  .map(
-    (r) => `  <url>
-    <loc>${baseUrl}${r}</loc>
+${PUBLIC_SITEMAP_ROUTES.map((routePath) => {
+  const fullLoc = escapeHtml(`${baseUrl}${routePath}`);
+  const isHome = routePath === '/';
+  const priority = isHome ? '1.0' : ['/chat', '/image-generator', '/app-builder', '/website-builder', '/explore-tools'].includes(routePath) ? '0.9' : '0.8';
+  return `  <url>
+    <loc>${fullLoc}</loc>
     <lastmod>${today}</lastmod>
-    <changefreq>${r === '' ? 'daily' : 'weekly'}</changefreq>
-    <priority>${r === '' ? '1.0' : '0.8'}</priority>
-  </url>`
-  )
-  .join('\n')}
+    <changefreq>${isHome ? 'daily' : 'weekly'}</changefreq>
+    <priority>${priority}</priority>
+  </url>`;
+}).join('\n')}
 </urlset>`;
 
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Robots-Tag', 'all');
   res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
-  res.status(200).send(sitemapXml);
-});
+  return res.status(200).send(sitemapXml);
+};
+
+const sendSitemapIndex = (req: Request, res: Response) => {
+  const baseUrl = resolvePublicBaseUrl(req);
+  const today = new Date().toISOString().split('T')[0];
+
+  const indexXml = `<?xml version="1.0" encoding="UTF-8"?>
+<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <sitemap>
+    <loc>${escapeHtml(`${baseUrl}/sitemap.xml`)}</loc>
+    <lastmod>${today}</lastmod>
+  </sitemap>
+</sitemapindex>`;
+
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Robots-Tag', 'all');
+  res.setHeader('Cache-Control', 'public, max-age=3600, s-maxage=86400');
+  return res.status(200).send(indexXml);
+};
+
+app.get(
+  ['/sitemap.xml', '/sitemap.xml/', '/sitemap', '/sitemap/', '/sitemaps/sitemap.xml', '/sitemap1.xml', '/wp-sitemap.xml'],
+  sendUrlsetSitemap
+);
+
+app.get(
+  ['/sitemap_index.xml', '/sitemap_index.xml/', '/sitemap-index.xml', '/sitemap-index.xml/'],
+  sendSitemapIndex
+);
 
 // Robots.txt route
-app.get('/robots.txt', (req: Request, res: Response) => {
-  const host = req.get('host') || 'zaynoor.ai';
-  const isHttps = req.protocol === 'https' || req.get('x-forwarded-proto') === 'https' || !host.includes('localhost');
-  const proto = isHttps ? 'https' : 'http';
-  const baseUrl = host.includes('localhost') ? 'https://zaynoor.ai' : `${proto}://${host}`;
+app.get(['/robots.txt', '/robots.txt/'], (req: Request, res: Response) => {
+  const baseUrl = resolvePublicBaseUrl(req);
 
   const robotsTxt = `User-agent: *
 Allow: /
@@ -2569,6 +2609,12 @@ app.get('/ads.txt', (_req: Request, res: Response) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.status(200).send(adsTxt);
+});
+
+// Never serve SPA index.html for unknown .xml requests (prevents Google Search Console "Sitemap is HTML" errors)
+app.get(/\.xml$/i, (_req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  return res.status(404).send('<?xml version="1.0" encoding="UTF-8"?>\n<error>XML resource not found. Use /sitemap.xml</error>');
 });
 
 // Start Express dev server or mount Vite middleware
