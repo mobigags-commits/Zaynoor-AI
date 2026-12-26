@@ -374,6 +374,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     syncWalletFromServer();
+    fetch('/api/ads/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.settings) {
+          setAdSettings((prev) => ({ ...prev, ...d.settings }));
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const setCurrency = (c: 'USD' | 'PKR') => {
@@ -463,11 +471,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const updated = { ...adSettings, ...newSettings };
     setAdSettings(updated);
     localStorage.setItem('zaynoor_ads', JSON.stringify(updated));
+    if (authToken && user.role === 'admin') {
+      authFetch('/api/admin/ads/settings', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updated),
+      }).catch(() => {});
+    }
   };
 
   const setCookieConsent = (consent: boolean) => {
     setCookieConsentState(consent);
     localStorage.setItem('zaynoor_cookie_consent', JSON.stringify(consent));
+    fetch('/api/privacy/consent', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accepted: consent }),
+    }).catch(() => {});
   };
 
   const addDeposit = (amount: number, method: string, reference: string) => {
@@ -589,6 +609,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setLastBonusClaimDate(today);
     localStorage.setItem('zaynoor_last_bonus', today);
+
+    authFetch('/api/wallet/daily-bonus', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userName: user.name, userEmail: user.email }),
+    }).catch(() => {});
 
     return {
       success: true,

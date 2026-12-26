@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
@@ -21,7 +21,35 @@ import {
   Shield,
   LogIn,
   LogOut,
+  Trash2,
+  Image as ImageIcon,
+  RefreshCw,
 } from 'lucide-react';
+
+interface PersistedProject {
+  id: string;
+  name: string;
+  type: 'Website' | 'Android App' | 'Image' | 'Video' | 'Tool Output' | 'Script';
+  route: string;
+  status: string;
+  summary?: string;
+  createdAt: string;
+}
+
+const getProjectVisual = (type: PersistedProject['type']) => {
+  switch (type) {
+    case 'Android App':
+      return { icon: Smartphone, color: 'text-blue-400' };
+    case 'Video':
+      return { icon: Clapperboard, color: 'text-purple-400' };
+    case 'Image':
+      return { icon: ImageIcon, color: 'text-rose-400' };
+    case 'Website':
+      return { icon: Globe, color: 'text-emerald-400' };
+    default:
+      return { icon: Layers, color: 'text-amber-400' };
+  }
+};
 
 export const UserDashboardPage: React.FC = () => {
   const {
@@ -34,51 +62,41 @@ export const UserDashboardPage: React.FC = () => {
     isAuthenticated,
     setIsAuthModalOpen,
     logout,
+    authFetch,
   } = useApp();
   const [bonusNotice, setBonusNotice] = useState<{ success: boolean; message: string } | null>(null);
+  const [projects, setProjects] = useState<PersistedProject[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(true);
 
-  const userProjects = [
-    {
-      id: 'proj-1',
-      name: 'Cyberpunk FinTech Landing',
-      type: 'Website',
-      date: 'Oct 28, 2026',
-      status: 'Ready on Vercel',
-      statusColor: 'text-emerald-400',
-      icon: Globe,
-      route: 'website-builder',
-    },
-    {
-      id: 'proj-2',
-      name: 'CryptoTrack Jetpack Compose',
-      type: 'Android Kotlin App',
-      date: 'Oct 27, 2026',
-      status: 'APK Ready',
-      statusColor: 'text-blue-400',
-      icon: Smartphone,
-      route: 'app-builder',
-    },
-    {
-      id: 'proj-3',
-      name: 'Quantum Computing 15-Min Docu',
-      type: 'Long Video Studio',
-      date: 'Oct 26, 2026',
-      status: 'Completed (1080p)',
-      statusColor: 'text-purple-400',
-      icon: Clapperboard,
-      route: 'long-video-studio',
-    },
-    {
-      id: 'proj-4',
-      name: 'E-Commerce Urdu Translator Script',
-      type: 'Linguistic Engine',
-      date: 'Oct 25, 2026',
-      status: 'Exported JSON',
-      statusColor: 'text-amber-400',
-      icon: Layers,
-      route: 'translator',
-    },
-  ];
+  const loadProjects = async () => {
+    setLoadingProjects(true);
+    try {
+      const res = await authFetch('/api/projects');
+      if (res.ok) {
+        const data = await res.json();
+        setProjects(Array.isArray(data.projects) ? data.projects : []);
+      }
+    } catch {
+      // keep existing state on transient failure
+    } finally {
+      setLoadingProjects(false);
+    }
+  };
+
+  useEffect(() => {
+    loadProjects();
+  }, [isAuthenticated]);
+
+  const handleDeleteProject = async (id: string) => {
+    try {
+      const res = await authFetch(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (res.ok) {
+        setProjects((prev) => prev.filter((p) => p.id !== id));
+      }
+    } catch {
+      // ignore error
+    }
+  };
 
   return (
     <div className="flex-1 flex flex-col min-h-[calc(100vh-4rem)] bg-slate-950 text-slate-100 p-4 sm:p-8">
@@ -178,7 +196,7 @@ export const UserDashboardPage: React.FC = () => {
             <span className="text-[11px] font-medium text-slate-400 block mb-1">
               {language === 'ur' ? 'مکمل پروجیکٹس' : 'Generated Projects'}
             </span>
-            <div className="text-2xl font-black text-white">{userProjects.length}</div>
+            <div className="text-2xl font-black text-white">{projects.length}</div>
             <div className="mt-2 text-[10px] text-slate-400">Web, Apps &amp; Videos</div>
           </div>
 
@@ -212,59 +230,93 @@ export const UserDashboardPage: React.FC = () => {
           </div>
         )}
 
-        {/* Recent Generated Projects Table */}
+        {/* Recent Generated Projects Table (Persisted on Backend) */}
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
               <FolderKanban className="w-5 h-5 text-rose-400" />
-              <span>{language === 'ur' ? 'آپ کے حالیہ تیار کردہ پراجیکٹس' : 'Recent Project Deliverables'}</span>
+              <span>{language === 'ur' ? 'آپ کے محفوظ کردہ پراجیکٹس' : 'Saved Project Deliverables'}</span>
+              <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-semibold">
+                {projects.length}
+              </span>
             </h2>
-            <button
-              onClick={() => setCurrentRoute('explore-tools')}
-              className="text-xs text-rose-400 font-semibold hover:underline"
-            >
-              {language === 'ur' ? 'تمام ٹولز دیکھیں' : 'Launch New Tool'} &rarr;
-            </button>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={loadProjects}
+                className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingProjects ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+              <button
+                onClick={() => setCurrentRoute('explore-tools')}
+                className="text-xs text-rose-400 font-semibold hover:underline"
+              >
+                {language === 'ur' ? 'تمام ٹولز دیکھیں' : 'Launch New Tool'} &rarr;
+              </button>
+            </div>
           </div>
 
           <div className="rounded-2xl bg-slate-900/70 border border-slate-800 overflow-hidden shadow-xl">
             <div className="divide-y divide-slate-800">
-              {userProjects.map((p) => {
-                const Icon = p.icon;
-                return (
-                  <div
-                    key={p.id}
-                    className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-800/40 transition-colors"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-rose-400 shrink-0">
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-sm text-white">{p.name}</h3>
-                        <div className="flex items-center gap-2 text-[11px] text-slate-400 mt-0.5">
-                          <span>{p.type}</span>
-                          <span>•</span>
-                          <span>{p.date}</span>
+              {loadingProjects && projects.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400">Loading saved projects from backend...</div>
+              ) : projects.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-400">
+                  No projects saved yet. Generate a website, Android app, image, or video to save it here automatically.
+                </div>
+              ) : (
+                projects.map((p) => {
+                  const visual = getProjectVisual(p.type);
+                  const Icon = visual.icon;
+                  return (
+                    <div
+                      key={p.id}
+                      className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-800/40 transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-xl bg-slate-800 flex items-center justify-center text-rose-400 shrink-0">
+                          <Icon className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-sm text-white truncate">{p.name}</h3>
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400 mt-0.5">
+                            <span>{p.type}</span>
+                            <span>•</span>
+                            <span>{new Date(p.createdAt).toLocaleDateString()}</span>
+                            {p.summary && (
+                              <>
+                                <span>•</span>
+                                <span className="truncate max-w-xs">{p.summary}</span>
+                              </>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3">
-                      <span className={`text-xs font-semibold ${p.statusColor}`}>
-                        ● {p.status}
-                      </span>
-                      <button
-                        onClick={() => setCurrentRoute(p.route)}
-                        className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white text-xs font-semibold transition-all flex items-center gap-1"
-                      >
-                        <span>{language === 'ur' ? 'کھولیں' : 'Open'}</span>
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+                        <span className={`text-xs font-semibold ${visual.color}`}>
+                          ● {p.status}
+                        </span>
+                        <button
+                          onClick={() => setCurrentRoute(p.route)}
+                          className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white text-xs font-semibold transition-all flex items-center gap-1"
+                        >
+                          <span>{language === 'ur' ? 'کھولیں' : 'Open'}</span>
+                          <ArrowUpRight className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteProject(p.id)}
+                          className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-950 text-slate-400 hover:text-rose-400 transition-colors"
+                          title="Delete saved project"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

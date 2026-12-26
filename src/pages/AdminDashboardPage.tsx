@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
+import { BackupAndBackendHub } from '../components/admin/BackupAndBackendHub';
 import {
   LayoutDashboard,
   Users,
@@ -116,7 +117,7 @@ export const AdminDashboardPage: React.FC = () => {
     logout,
   } = useApp();
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'contacts' | 'users' | 'orders' | 'payouts' | 'feedback' | 'providers' | 'logs'
+    'overview' | 'contacts' | 'users' | 'orders' | 'payouts' | 'feedback' | 'providers' | 'logs' | 'backups'
   >('overview');
 
   // Admin Session Unlock / Bootstrap State
@@ -823,6 +824,15 @@ export const AdminDashboardPage: React.FC = () => {
             }`}
           >
             Audit Logs ({auditLogs.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('backups')}
+            className={`pb-3 px-3 transition-colors border-b-2 flex items-center gap-1.5 ${
+              activeTab === 'backups' ? 'border-emerald-500 text-emerald-300 font-bold' : 'border-transparent text-slate-400 hover:text-emerald-300'
+            }`}
+          >
+            <Database className="w-3.5 h-3.5" />
+            <span>Backup &amp; Backend</span>
           </button>
         </div>
 
@@ -1713,6 +1723,14 @@ export const AdminDashboardPage: React.FC = () => {
               ))}
             </div>
           </div>
+        )}
+        {/* TAB 9: FULL BACKEND & AUTOMATED BACKUP HUB */}
+        {activeTab === 'backups' && (
+          <BackupAndBackendHub
+            authFetch={authFetch}
+            onNotify={showNotification}
+            onDataRestored={loadDatabaseData}
+          />
         )}
           </>
         )}

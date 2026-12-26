@@ -214,45 +214,7 @@ if (process.env.GEMINI_API_KEY) {
   }
 }
 
-// In-memory store for video generation jobs
-interface VideoScene {
-  id: number;
-  title: string;
-  durationSeconds: number;
-  prompt: string;
-  narrationEn: string;
-  narrationUr: string;
-  status: 'pending' | 'generating' | 'completed' | 'failed';
-  videoUrl?: string;
-}
-
-interface VideoJob {
-  id: string;
-  title: string;
-  topic: string;
-  totalDurationMinutes: number;
-  aspectRatio: string;
-  language: string;
-  status: 'queued' | 'processing' | 'completed' | 'failed';
-  progress: number;
-  scenes: VideoScene[];
-  createdAt: string;
-}
-
-const videoJobs = new Map<string, VideoJob>();
-
-// In-memory store for Vercel deployments
-interface VercelDeployment {
-  id: string;
-  projectName: string;
-  target: 'preview' | 'production';
-  status: 'QUEUED' | 'BUILDING' | 'READY' | 'ERROR';
-  url: string;
-  createdAt: string;
-  logs: string[];
-}
-
-const vercelDeployments = new Map<string, VercelDeployment>();
+// Video jobs and Vercel deployments are persisted in server-db.ts (data/zaynoor-database.json)
 
 // ================= API ENDPOINTS =================
 
@@ -584,6 +546,15 @@ Requirements:
       });
     }
 
+    db.createProject({
+      userId: getSessionFromRequest(req)?.userId || 'guest',
+      name: String(parsed.title || prompt).slice(0, 60),
+      type: 'Image',
+      route: 'image-generator',
+      status: 'Vector Saved',
+      summary: `${style} (${aspectRatio})`,
+    });
+
     return res.json({
       success: true,
       mode: 'gemini-vector',
@@ -711,12 +682,28 @@ app.post('/api/website-builder/generate', async (req: Request, res: Response) =>
       } else if (generatedCode.startsWith('```')) {
         generatedCode = generatedCode.replace(/^```\n/, '').replace(/\n```$/, '');
       }
+      db.createProject({
+        userId: getSessionFromRequest(req)?.userId || 'guest',
+        name: String(prompt || 'Generated Website').slice(0, 60),
+        type: 'Website',
+        route: 'website-builder',
+        status: 'AI HTML Ready',
+        summary: `${framework} • ${theme}`,
+      });
       return res.json({ code: generatedCode, framework, prompt });
     } catch (err) {
       console.warn('AI builder fallback:', err);
     }
   }
 
+  db.createProject({
+    userId: getSessionFromRequest(req)?.userId || 'guest',
+    name: String(prompt || 'Generated Website').slice(0, 60),
+    type: 'Website',
+    route: 'website-builder',
+    status: 'Template Ready',
+    summary: `${framework} • ${theme}`,
+  });
   return res.json({ code: defaultHtml, framework, prompt });
 });
 
@@ -1014,6 +1001,15 @@ dependencies {
     </application>
 </manifest>`;
 
+    db.createProject({
+      userId: getSessionFromRequest(req)?.userId || 'guest',
+      name: `${safeAppLabel} (WebView APK)`,
+      type: 'Android App',
+      route: 'app-builder',
+      status: 'WebView Source Ready',
+      summary: `${safePackageName} • ${validatedUrl}`,
+    });
+
     return res.json({
       mode: 'webview',
       appName: safeXmlLabel,
@@ -1193,6 +1189,15 @@ dependencies {
     </application>
 </manifest>`;
 
+  db.createProject({
+    userId: getSessionFromRequest(req)?.userId || 'guest',
+    name: `${safeAppLabel} (Compose)`,
+    type: 'Android App',
+    route: 'app-builder',
+    status: 'Compose Source Ready',
+    summary: safePackageName,
+  });
+
   res.json({
     mode: 'compose',
     appName: safeXmlLabel,
@@ -1206,7 +1211,7 @@ dependencies {
   });
 });
 
-// 6. Long-Form AI Video Studio endpoints
+// 6. Long-Form AI Video Studio endpoints (Persistent Database)
 app.post('/api/video/create', (req: Request, res: Response) => {
   const {
     title,
@@ -1214,55 +1219,63 @@ app.post('/api/video/create', (req: Request, res: Response) => {
     durationMinutes = 3,
     aspectRatio = '16:9',
     language = 'en',
-    withSubtitles = true,
-    withMusic = true,
   } = req.body;
 
   const validDurations = [1, 3, 5, 10, 15, 20];
   const targetDuration = validDurations.includes(Number(durationMinutes)) ? Number(durationMinutes) : 3;
 
-  // Number of scenes based on duration (each scene ~ 30-45s)
   const sceneCount = Math.max(2, Math.round((targetDuration * 60) / 40));
-  const scenes: VideoScene[] = [];
+  const scenes = [];
 
   for (let i = 1; i <= sceneCount; i++) {
     scenes.push({
       id: i,
-      title: `Scene ${i}: ${topic ? topic.slice(0, 25) : 'Chapter'} Part ${i}`,
+      title: `Scene ${i}: ${topic ? String(topic).slice(0, 25) : 'Chapter'} Part ${i}`,
       durationSeconds: Math.floor((targetDuration * 60) / sceneCount),
-      prompt: `Cinematic cinematic 4k footage for scene ${i} about ${topic || 'future technology'}, luxury red lighting, ultra sharp, 24fps`,
+      prompt: `Cinematic 4k footage for scene ${i} about ${topic || 'future technology'}, luxury red lighting, ultra sharp, 24fps`,
       narrationEn: `In this segment, we examine the transformative implications of ${topic || 'artificial intelligence'} and how Zaynoor AI accelerates production.`,
       narrationUr: `اس منظر میں ہم دیکھ رہے ہیں کہ کس طرح جدید ٹیکنالوجی ہمارے کام کرنے کے انداز کو بدل رہی ہے۔`,
-      status: i === 1 ? 'completed' : 'pending',
+      status: (i === 1 ? 'completed' : 'pending') as 'pending' | 'generating' | 'completed' | 'failed',
       videoUrl: i === 1 ? 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4' : undefined,
     });
   }
 
   const jobId = `vjob_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const job: VideoJob = {
+  const job = {
     id: jobId,
     title: title || `Video on ${topic || 'Technology'}`,
     topic: topic || 'Artificial Intelligence Evolution',
     totalDurationMinutes: targetDuration,
     aspectRatio,
     language,
-    status: 'processing',
+    status: 'processing' as const,
     progress: Math.round((1 / sceneCount) * 100),
     scenes,
     createdAt: new Date().toISOString(),
   };
 
-  videoJobs.set(jobId, job);
+  db.saveVideoJob(job);
+  db.createProject({
+    userId: getSessionFromRequest(req)?.userId || 'guest',
+    name: job.title,
+    type: 'Video',
+    route: 'long-video-studio',
+    status: `Rendering (${targetDuration}m)`,
+    summary: `${sceneCount} scenes • ${aspectRatio}`,
+  });
   res.json({ success: true, job });
 });
 
+app.get('/api/video/jobs', (_req: Request, res: Response) => {
+  res.json({ jobs: db.getVideoJobs() });
+});
+
 app.get('/api/video/status/:id', (req: Request, res: Response) => {
-  const job = videoJobs.get(req.params.id);
+  const job = db.getVideoJobById(req.params.id);
   if (!job) {
     return res.status(404).json({ error: 'Video job not found' });
   }
 
-  // Auto-progress simulation for real-time responsiveness
   if (job.status === 'processing') {
     const pendingScene = job.scenes.find((s) => s.status === 'pending');
     if (pendingScene) {
@@ -1273,32 +1286,36 @@ app.get('/api/video/status/:id', (req: Request, res: Response) => {
       if (completedCount === job.scenes.length) {
         job.status = 'completed';
       }
+      db.saveVideoJob(job);
     }
   }
 
   res.json({ success: true, job });
 });
 
-// 7. Vercel Deploy Center endpoints
+// 7. Vercel Deploy Center endpoints (Persistent Database)
 app.post('/api/vercel/deploy', (req: Request, res: Response) => {
-  const { projectName = 'zaynoor-app', target = 'preview', code } = req.body;
+  const { projectName = 'zaynoor-app', target = 'preview' } = req.body;
+  const safeProjectName = String(projectName).trim().slice(0, 80) || 'zaynoor-app';
+  const safeTarget: 'preview' | 'production' = target === 'production' ? 'production' : 'preview';
 
   const deployId = `dpl_${Date.now()}`;
   const randomSub = Math.random().toString(36).substring(2, 6);
-  const generatedUrl = target === 'production'
-    ? `https://${projectName.toLowerCase().replace(/[^a-z0-9-]/g, '-')}.vercel.app`
-    : `https://${projectName.toLowerCase().replace(/[^a-z0-9-]/g, '-')}-${randomSub}.vercel.app`;
+  const slug = safeProjectName.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+  const generatedUrl = safeTarget === 'production'
+    ? `https://${slug}.vercel.app`
+    : `https://${slug}-${randomSub}.vercel.app`;
 
-  const deployment: VercelDeployment = {
+  const deployment = {
     id: deployId,
-    projectName,
-    target: target as 'preview' | 'production',
-    status: 'BUILDING',
+    projectName: safeProjectName,
+    target: safeTarget,
+    status: 'BUILDING' as 'QUEUED' | 'BUILDING' | 'READY' | 'ERROR',
     url: generatedUrl,
     createdAt: new Date().toISOString(),
     logs: [
       `[00:00:01] Initializing build environment on Vercel Edge Server...`,
-      `[00:00:02] Project: ${projectName} (Environment: ${target})`,
+      `[00:00:02] Project: ${safeProjectName} (Environment: ${safeTarget})`,
       `[00:00:03] Validating HTML, React, and CSS assets...`,
       `[00:00:04] Security scan passed: 0 vulnerabilities detected.`,
       `[00:00:05] Optimizing static chunks and edge middleware...`,
@@ -1306,10 +1323,19 @@ app.post('/api/vercel/deploy', (req: Request, res: Response) => {
     ],
   };
 
-  vercelDeployments.set(deployId, deployment);
+  db.saveVercelDeployment(deployment);
+  db.createProject({
+    userId: getSessionFromRequest(req)?.userId || 'guest',
+    name: safeProjectName,
+    type: 'Website',
+    route: 'vercel-deploy',
+    status: safeTarget === 'production' ? 'Production Ready' : 'Preview Ready',
+    summary: generatedUrl,
+  });
 
   setTimeout(() => {
     deployment.status = 'READY';
+    db.saveVercelDeployment(deployment);
   }, 1200);
 
   res.json({
@@ -1320,8 +1346,7 @@ app.post('/api/vercel/deploy', (req: Request, res: Response) => {
 });
 
 app.get('/api/vercel/deployments', (_req: Request, res: Response) => {
-  const list = Array.from(vercelDeployments.values()).reverse();
-  res.json({ deployments: list });
+  res.json({ deployments: db.getVercelDeployments() });
 });
 
 // 8. Real-Time System Metrics & Telemetry
@@ -2062,6 +2087,347 @@ app.get('/api/admin/backup', requireAdmin, (_req: Request, res: Response) => {
   res.send(JSON.stringify(backup, null, 2));
 });
 
+// ================= COMPLETE FULL-SITE BACKEND & AUTOMATED BACKUP SUITE =================
+
+// Public Safe Backend Health & Collection Summary
+app.get('/api/backend/status', (_req: Request, res: Response) => {
+  const stats = db.getStats();
+  const backups = db.listBackups();
+  const config = db.getBackupConfig();
+  res.json({
+    status: 'OPERATIONAL',
+    databaseEngine: 'Atomic Disk-Backed JSON Store v4.0',
+    atomicWrites: true,
+    lastUpdated: stats.lastUpdated,
+    dbSizeBytes: stats.dbSizeBytes,
+    counts: stats.counts,
+    backupSummary: {
+      totalSnapshots: backups.length,
+      lastBackupAt: backups[0]?.createdAt || null,
+      autoBackupEnabled: config.autoBackupEnabled,
+      autoBackupIntervalMinutes: config.autoBackupIntervalMinutes,
+      retentionCount: config.retentionCount,
+    },
+  });
+});
+
+// 1. Saved User Projects CRUD + Export
+app.get('/api/projects', (req: Request, res: Response) => {
+  const session = getSessionFromRequest(req);
+  const userId = session?.role === 'admin' ? 'all' : (session?.userId || 'guest');
+  res.json({ projects: db.getProjects(userId) });
+});
+
+app.post('/api/projects', (req: Request, res: Response) => {
+  const { name, type = 'Website', route = 'website-builder', status = 'Saved', summary = '' } = req.body || {};
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'Project name is required.' });
+  }
+  const allowedTypes = ['Website', 'Android App', 'Image', 'Video', 'Tool Output', 'Script'];
+  const safeType = allowedTypes.includes(String(type)) ? String(type) : 'Website';
+  const session = getSessionFromRequest(req);
+  const project = db.createProject({
+    userId: session?.userId || 'guest',
+    name: String(name).trim().slice(0, 100),
+    type: safeType as any,
+    route: String(route).trim().slice(0, 60),
+    status: String(status).trim().slice(0, 60),
+    summary: String(summary).trim().slice(0, 240),
+  });
+  res.status(201).json({ success: true, project });
+});
+
+app.delete('/api/projects/:id', (req: Request, res: Response) => {
+  const existing = db.getProjectById(req.params.id);
+  if (!existing) return res.status(404).json({ error: 'Project not found.' });
+  const session = getSessionFromRequest(req);
+  if (existing.userId !== 'guest' && (!session || (session.userId !== existing.userId && session.role !== 'admin'))) {
+    return res.status(403).json({ error: 'Not authorized to delete this project.' });
+  }
+  db.deleteProject(req.params.id);
+  res.json({ success: true });
+});
+
+app.get('/api/admin/projects/export', requireAdmin, (_req: Request, res: Response) => {
+  const rows = db.getProjects('all')
+    .map((p) => `"${p.id}","${p.userId}","${p.name.replace(/"/g, '""')}","${p.type}","${p.status}","${p.createdAt}"`)
+    .join('\n');
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="zaynoor-projects.csv"');
+  res.send('ID,UserID,Name,Type,Status,CreatedAt\n' + rows);
+});
+
+// 2. Blog CMS CRUD
+app.get('/api/blog', (_req: Request, res: Response) => {
+  res.json({ posts: db.getBlogPosts(false) });
+});
+
+app.get('/api/admin/blog', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ posts: db.getBlogPosts(true) });
+});
+
+app.post('/api/admin/blog', requireAdmin, (req: Request, res: Response) => {
+  const { titleEn, titleUr, excerptEn = '', excerptUr = '', contentEn = '', contentUr = '', category = 'AI Engineering', author = 'Zaynoor Team', tags = [], published = true } = req.body || {};
+  if (!titleEn || !String(titleEn).trim()) {
+    return res.status(400).json({ error: 'English title is required.' });
+  }
+  const slug = String(titleEn).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `post-${Date.now()}`;
+  const post = db.createBlogPost({
+    slug,
+    titleEn: String(titleEn).trim().slice(0, 180),
+    titleUr: String(titleUr || titleEn).trim().slice(0, 180),
+    excerptEn: String(excerptEn).trim().slice(0, 400),
+    excerptUr: String(excerptUr).trim().slice(0, 400),
+    contentEn: String(contentEn).trim().slice(0, 20000),
+    contentUr: String(contentUr).trim().slice(0, 20000),
+    category: String(category).trim().slice(0, 60),
+    author: String(author).trim().slice(0, 80),
+    date: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+    readTime: '5 min read',
+    image: '/pwa-512x512.png',
+    tags: Array.isArray(tags) ? tags.slice(0, 10).map((t) => String(t).slice(0, 30)) : [],
+    published: Boolean(published),
+  });
+  res.status(201).json({ success: true, post });
+});
+
+app.patch('/api/admin/blog/:id', requireAdmin, (req: Request, res: Response) => {
+  const allowed = ['titleEn', 'titleUr', 'excerptEn', 'excerptUr', 'contentEn', 'contentUr', 'category', 'author', 'published'];
+  const patch: Record<string, any> = {};
+  for (const key of allowed) {
+    if (req.body?.[key] !== undefined) patch[key] = req.body[key];
+  }
+  const updated = db.updateBlogPost(req.params.id, patch);
+  if (!updated) return res.status(404).json({ error: 'Blog post not found.' });
+  res.json({ success: true, post: updated });
+});
+
+app.delete('/api/admin/blog/:id', requireAdmin, (req: Request, res: Response) => {
+  const ok = db.deleteBlogPost(req.params.id);
+  if (!ok) return res.status(404).json({ error: 'Blog post not found.' });
+  res.json({ success: true });
+});
+
+// 3. AdSense Governance Settings (Persistent)
+app.get('/api/ads/settings', (_req: Request, res: Response) => {
+  res.json({ settings: db.getAdSettings() });
+});
+
+app.patch('/api/admin/ads/settings', requireAdmin, (req: Request, res: Response) => {
+  const allowed = ['enabled', 'publisherId', 'headerAd', 'sidebarAd', 'inContentAd', 'footerAd', 'testMode'];
+  const patch: Record<string, any> = {};
+  for (const key of allowed) {
+    if (req.body?.[key] !== undefined) patch[key] = req.body[key];
+  }
+  if (patch.publisherId !== undefined) {
+    patch.publisherId = String(patch.publisherId).trim().slice(0, 60);
+  }
+  const settings = db.updateAdSettings(patch);
+  res.json({ success: true, settings });
+});
+
+// 4. Privacy & Cookie Consent Audit Log
+app.post('/api/privacy/consent', (req: Request, res: Response) => {
+  const accepted = Boolean(req.body?.accepted);
+  const record = db.recordCookieConsent(accepted, String(req.get('user-agent') || ''));
+  res.status(201).json({ success: true, record });
+});
+
+// 5. Newsletter Subscriptions
+app.post('/api/newsletter/subscribe', (req: Request, res: Response) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ error: 'Please enter a valid email address.' });
+  }
+  const result = db.subscribeNewsletter(email, req.body?.source || 'website');
+  res.status(result.created ? 201 : 200).json({
+    success: true,
+    alreadySubscribed: !result.created,
+    subscriber: result.subscriber,
+  });
+});
+
+app.get('/api/admin/newsletter', requireAdmin, (_req: Request, res: Response) => {
+  res.json({ subscribers: db.getNewsletterSubscribers() });
+});
+
+app.delete('/api/admin/newsletter/:id', requireAdmin, (req: Request, res: Response) => {
+  const ok = db.deleteNewsletterSubscriber(req.params.id);
+  if (!ok) return res.status(404).json({ error: 'Subscriber not found.' });
+  res.json({ success: true });
+});
+
+app.get('/api/admin/newsletter/export', requireAdmin, (_req: Request, res: Response) => {
+  const rows = db.getNewsletterSubscribers()
+    .map((s) => `"${s.id}","${s.email}","${s.source}","${s.createdAt}"`)
+    .join('\n');
+  res.setHeader('Content-Type', 'text/csv');
+  res.setHeader('Content-Disposition', 'attachment; filename="zaynoor-subscribers.csv"');
+  res.send('ID,Email,Source,CreatedAt\n' + rows);
+});
+
+// 6. Server-Authoritative Daily Bonus Claim
+app.post('/api/wallet/daily-bonus', (req: Request, res: Response) => {
+  const session = getSessionFromRequest(req);
+  const rawKey = session?.email || String(req.body?.userEmail || req.ip || 'guest').trim().toLowerCase();
+  const today = new Date().toISOString().split('T')[0];
+
+  if (db.getLastDailyClaim(rawKey) === today) {
+    return res.status(409).json({
+      success: false,
+      alreadyClaimed: true,
+      message: "You already claimed today's bonus. Come back tomorrow!",
+    });
+  }
+
+  db.setDailyClaim(rawKey, today);
+  const tx = db.createTransaction({
+    userId: session?.userId || 'guest',
+    userName: String(req.body?.userName || 'Zaynoor Member').slice(0, 80),
+    userEmail: rawKey,
+    type: 'task_reward',
+    amount: 2.5,
+    status: 'completed',
+    method: 'Daily Zero-Investment Attendance Reward',
+    reference: `BONUS-${today}`,
+    accountDetails: 'Server-verified daily bonus (+200 credits)',
+    fee: 0,
+    date: new Date().toISOString().replace('T', ' ').substring(0, 16),
+  });
+
+  if (session?.userId) {
+    const existing = db.getUserById(session.userId);
+    if (existing) {
+      db.updateUser(session.userId, { credits: existing.credits + 200 });
+    }
+  }
+
+  res.json({ success: true, amount: 2.5, bonusCredits: 200, transaction: tx });
+});
+
+// 7. Prompt Library, Custom Agents & Knowledge Base
+app.get('/api/prompts', (_req: Request, res: Response) => {
+  res.json({ prompts: db.getPromptTemplates() });
+});
+
+app.post('/api/prompts', (req: Request, res: Response) => {
+  const { title, category = 'General', prompt } = req.body || {};
+  if (!title || !prompt) return res.status(400).json({ error: 'Title and prompt text are required.' });
+  const created = db.createPromptTemplate({
+    title: String(title).trim().slice(0, 120),
+    category: String(category).trim().slice(0, 50),
+    prompt: String(prompt).trim().slice(0, 4000),
+  });
+  res.status(201).json({ success: true, prompt: created });
+});
+
+app.delete('/api/prompts/:id', requireAdmin, (req: Request, res: Response) => {
+  if (!db.deletePromptTemplate(req.params.id)) return res.status(404).json({ error: 'Prompt not found.' });
+  res.json({ success: true });
+});
+
+app.get('/api/agents', (_req: Request, res: Response) => {
+  res.json({ agents: db.getCustomAgents() });
+});
+
+app.post('/api/agents', (req: Request, res: Response) => {
+  const { name, role = 'Assistant', language = 'auto', systemPrompt } = req.body || {};
+  if (!name || !systemPrompt) return res.status(400).json({ error: 'Agent name and system prompt are required.' });
+  const created = db.createCustomAgent({
+    name: String(name).trim().slice(0, 100),
+    role: String(role).trim().slice(0, 80),
+    language: String(language).trim().slice(0, 20),
+    systemPrompt: String(systemPrompt).trim().slice(0, 4000),
+  });
+  res.status(201).json({ success: true, agent: created });
+});
+
+app.delete('/api/agents/:id', requireAdmin, (req: Request, res: Response) => {
+  if (!db.deleteCustomAgent(req.params.id)) return res.status(404).json({ error: 'Agent not found.' });
+  res.json({ success: true });
+});
+
+app.get('/api/knowledge', (_req: Request, res: Response) => {
+  res.json({ docs: db.getKnowledgeDocs() });
+});
+
+app.post('/api/knowledge', (req: Request, res: Response) => {
+  const { title, category = 'Docs', content } = req.body || {};
+  if (!title || !content) return res.status(400).json({ error: 'Title and content are required.' });
+  const created = db.createKnowledgeDoc({
+    title: String(title).trim().slice(0, 120),
+    category: String(category).trim().slice(0, 50),
+    content: String(content).trim().slice(0, 15000),
+  });
+  res.status(201).json({ success: true, doc: created });
+});
+
+app.delete('/api/knowledge/:id', requireAdmin, (req: Request, res: Response) => {
+  if (!db.deleteKnowledgeDoc(req.params.id)) return res.status(404).json({ error: 'Document not found.' });
+  res.json({ success: true });
+});
+
+// 8. Automated & Manual Snapshot Backup, Verify, Download, Restore & Import (Admin Only)
+app.get('/api/admin/backups', requireAdmin, (_req: Request, res: Response) => {
+  res.json({
+    backups: db.listBackups(),
+    config: db.getBackupConfig(),
+    dbStats: db.getStats(),
+  });
+});
+
+app.patch('/api/admin/backups/config', requireAdmin, (req: Request, res: Response) => {
+  const updated = db.updateBackupConfig({
+    autoBackupEnabled: req.body?.autoBackupEnabled,
+    autoBackupIntervalMinutes: req.body?.autoBackupIntervalMinutes,
+    retentionCount: req.body?.retentionCount,
+  });
+  res.json({ success: true, config: updated });
+});
+
+app.post('/api/admin/backups/create', requireAdmin, (req: Request, res: Response) => {
+  const actor = (req as any).sessionUser?.email || 'admin';
+  const meta = db.createSnapshot('manual', actor);
+  res.status(201).json({ success: true, backup: meta, backups: db.listBackups() });
+});
+
+app.get('/api/admin/backups/:id/download', requireAdmin, (req: Request, res: Response) => {
+  const snapshot = db.getSanitizedSnapshotForDownload(req.params.id);
+  if (!snapshot) return res.status(404).json({ error: 'Backup snapshot not found.' });
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Content-Disposition', `attachment; filename="${snapshot.meta.id}.json"`);
+  res.send(JSON.stringify(snapshot, null, 2));
+});
+
+app.post('/api/admin/backups/:id/verify', requireAdmin, (req: Request, res: Response) => {
+  const result = db.verifySnapshot(req.params.id);
+  if (!result.valid && result.error?.includes('not found')) {
+    return res.status(404).json(result);
+  }
+  res.json(result);
+});
+
+app.post('/api/admin/backups/:id/restore', requireAdmin, (req: Request, res: Response) => {
+  const actor = (req as any).sessionUser?.email || 'admin';
+  const result = db.restoreSnapshot(req.params.id, actor);
+  if (!result.success) return res.status(400).json(result);
+  res.json({ ...result, backups: db.listBackups() });
+});
+
+app.post('/api/admin/backups/import', requireAdmin, (req: Request, res: Response) => {
+  const actor = (req as any).sessionUser?.email || 'admin';
+  const result = db.importBackupPayload(req.body, actor);
+  if (!result.success) return res.status(400).json(result);
+  res.json({ ...result, backups: db.listBackups() });
+});
+
+app.delete('/api/admin/backups/:id', requireAdmin, (req: Request, res: Response) => {
+  const actor = (req as any).sessionUser?.email || 'admin';
+  const ok = db.deleteSnapshot(req.params.id, actor);
+  if (!ok) return res.status(404).json({ error: 'Backup snapshot not found.' });
+  res.json({ success: true, backups: db.listBackups() });
+});
+
 app.post('/api/admin/test-ai-connection', requireAdmin, async (_req: Request, res: Response) => {
   const start = Date.now();
   if (aiClient && process.env.GEMINI_API_KEY) {
@@ -2637,6 +3003,30 @@ async function startServer() {
 
   app.listen(Number(PORT), '0.0.0.0', () => {
     console.log(`Zaynoor AI Premium server listening on http://0.0.0.0:${PORT}`);
+    // Ensure a fresh boot safety snapshot exists
+    const existing = db.listBackups();
+    const lastCreated = existing[0] ? Date.parse(existing[0].createdAt) : 0;
+    if (!existing.length || Date.now() - lastCreated > 60 * 60 * 1000) {
+      try {
+        db.createSnapshot('boot', 'system');
+      } catch (err) {
+        console.warn('[Backup] Initial boot snapshot skipped:', err);
+      }
+    }
+    // Automated scheduled backup checker (runs every 60 seconds)
+    setInterval(() => {
+      try {
+        const cfg = db.getBackupConfig();
+        if (!cfg.autoBackupEnabled) return;
+        const lastAt = cfg.lastAutoBackupAt ? Date.parse(cfg.lastAutoBackupAt) : 0;
+        const intervalMs = Math.max(5, cfg.autoBackupIntervalMinutes) * 60 * 1000;
+        if (Date.now() - lastAt >= intervalMs) {
+          db.createSnapshot('auto', 'scheduler');
+        }
+      } catch (err) {
+        console.warn('[Backup] Scheduled snapshot error:', err);
+      }
+    }, 60 * 1000);
   });
 }
 

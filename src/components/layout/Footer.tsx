@@ -1,13 +1,47 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AdBanner } from './AdBanner';
-import { Sparkles, Shield, Heart, Globe, ArrowUpRight } from 'lucide-react';
+import { Sparkles, Shield, Globe, ArrowUpRight, Mail, CheckCircle2 } from 'lucide-react';
 
 export const Footer: React.FC = () => {
   const { setCurrentRoute, language, setLanguage, setIsOrderModalOpen, setIsFeedbackModalOpen } = useApp();
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterStatus, setNewsletterStatus] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [subscribing, setSubscribing] = useState(false);
 
   const handleLink = (routeId: string) => {
     setCurrentRoute(routeId);
+  };
+
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = newsletterEmail.trim();
+    if (!email) return;
+    setSubscribing(true);
+    setNewsletterStatus(null);
+    try {
+      const res = await fetch('/api/newsletter/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, source: 'footer' }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setNewsletterEmail('');
+        setNewsletterStatus({
+          ok: true,
+          msg: data.alreadySubscribed
+            ? (language === 'ur' ? 'یہ ای میل پہلے سے سبسکرائب ہے!' : 'You are already subscribed!')
+            : (language === 'ur' ? 'کامیابی سے سبسکرائب ہو گیا!' : 'Subscribed successfully!'),
+        });
+      } else {
+        setNewsletterStatus({ ok: false, msg: data.error || 'Subscription failed.' });
+      }
+    } catch {
+      setNewsletterStatus({ ok: false, msg: 'Network error. Please try again.' });
+    } finally {
+      setSubscribing(false);
+    }
   };
 
   return (
@@ -50,6 +84,35 @@ export const Footer: React.FC = () => {
                 {language === 'ur' ? 'سسٹم فعال ہے' : 'API Cluster Active'}
               </span>
             </div>
+
+            <form onSubmit={handleNewsletterSubmit} className="mt-4 max-w-sm space-y-1.5">
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Mail className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={newsletterEmail}
+                    onChange={(e) => setNewsletterEmail(e.target.value)}
+                    placeholder={language === 'ur' ? 'اپڈیٹس کے لیے ای میل لکھیں' : 'Email for product updates'}
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={subscribing}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                >
+                  {subscribing ? '...' : (language === 'ur' ? 'جوائن' : 'Subscribe')}
+                </button>
+              </div>
+              {newsletterStatus && (
+                <p className={`text-[11px] flex items-center gap-1 ${newsletterStatus.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {newsletterStatus.ok && <CheckCircle2 className="w-3 h-3" />}
+                  <span>{newsletterStatus.msg}</span>
+                </p>
+              )}
+            </form>
           </div>
 
           {/* Creation & Dev Tools */}
