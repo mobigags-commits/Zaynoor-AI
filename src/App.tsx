@@ -34,6 +34,7 @@ import { HelpCenterPage } from './pages/HelpCenterPage';
 import { UserDashboardPage } from './pages/UserDashboardPage';
 import { SecuritySettingsPage } from './pages/SecuritySettingsPage';
 import { ImageStudioPage } from './pages/ImageStudioPage';
+import { ApiLinksHubPage } from './pages/ApiLinksHubPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ALL_ROUTES } from './data/routesData';
 
@@ -69,6 +70,12 @@ const AppContent: React.FC = () => {
       case 'seo-audit':
       case 'seo-landing':
         return <SEOAuditPage />;
+      case 'api-links':
+      case 'apis':
+      case 'https-apis':
+      case 'links':
+      case 'developers':
+        return <ApiLinksHubPage />;
       case 'admin-ads':
         return <AdminAdsPage />;
       case 'admin':

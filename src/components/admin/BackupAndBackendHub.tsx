@@ -309,6 +309,14 @@ export const BackupAndBackendHub: React.FC<BackupAndBackendHubProps> = ({
           />
 
           <button
+            onClick={() => handleDownload('/api/openapi.json', 'zaynoor-openapi-3.1.json')}
+            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold flex items-center gap-1.5"
+          >
+            <FileJson className="w-3.5 h-3.5 text-emerald-400" />
+            <span>OpenAPI JSON</span>
+          </button>
+
+          <button
             onClick={loadBackups}
             className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300"
             title="Refresh"

@@ -111,8 +111,9 @@ export const ALL_ROUTES: RouteInfo[] = [
   { id: 'admin-seo', path: '/admin/seo', nameEn: 'SEO Management', nameUr: 'ایس ای او مینجمنٹ', category: 'admin', icon: 'Search', descriptionEn: 'XML sitemap generator, robots.txt, canonical rules', descriptionUr: 'ایکس ایم ایل سائٹ میپ اور سرچ انجن انڈیکسنگ' },
   { id: 'admin-analytics', path: '/admin/analytics', nameEn: 'Analytics and Reports', nameUr: 'تجزیات اور رپورٹس', category: 'admin', icon: 'TrendingUp', descriptionEn: 'User acquisition, tool engagement, latency graphs', descriptionUr: 'ٹریفک، استعمال اور کارکردگی کے گراف' },
 
-  // SEO / GEO / AEO / EAO Optimization Suite (73)
+  // SEO / GEO / AEO / EAO Optimization Suite (73-74)
   { id: 'seo-audit', path: '/seo-audit', nameEn: 'SEO, GEO, AEO & EAO Suite', nameUr: 'جامع سرچ و اینسر انجن آپٹیمائزیشن', category: 'optimization', icon: 'SearchCheck', descriptionEn: 'Audit content for Generative Engines, Answer Engines, and EAO Brand consistency', descriptionUr: 'اے آئی سرچ، اینسر انجنز اور برانڈ کوالٹی کی جانچ', isPopular: true, isNew: true },
+  { id: 'api-links', path: '/api-links', nameEn: 'HTTPS APIs & Links Hub', nameUr: 'HTTPS APIs اور لنکس حب', category: 'dev', icon: 'Link2', descriptionEn: 'Complete versioned /api/v1/* HTTPS endpoints, OpenAPI 3.1 spec, live GET tester, and all website HTTPS links', descriptionUr: 'تمام ورژن شدہ HTTPS APIs، OpenAPI سپیک اور ویب سائٹ لنکس کی مکمل ڈائرکٹری', isPopular: true, isNew: true },
 ];
 
 export const CATEGORIES = [

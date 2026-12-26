@@ -181,6 +181,11 @@ export const Footer: React.FC = () => {
                   {language === 'ur' ? 'ماڈل ڈائرکٹری' : 'Model Directory'}
                 </button>
               </li>
+              <li>
+                <button onClick={() => handleLink('api-links')} className="text-emerald-400 hover:text-emerald-300 font-semibold transition-colors">
+                  {language === 'ur' ? 'HTTPS APIs اور لنکس' : 'HTTPS APIs & Links'}
+                </button>
+              </li>
             </ul>
           </div>
 
@@ -252,6 +257,18 @@ export const Footer: React.FC = () => {
             <button onClick={() => handleLink('earning-hub')} className="hover:text-amber-400 transition-colors">
               {language === 'ur' ? 'مفت کمائی' : 'Earn Cash'}
             </button>
+            <button onClick={() => handleLink('api-links')} className="text-emerald-400 hover:text-emerald-300 font-semibold transition-colors">
+              {language === 'ur' ? 'HTTPS APIs' : 'HTTPS APIs'}
+            </button>
+            <a
+              href="/api/openapi.json"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="hover:text-white transition-colors flex items-center gap-0.5"
+            >
+              <span>OpenAPI</span>
+              <ArrowUpRight className="w-3 h-3" />
+            </a>
             <a
               href="/sitemap.xml"
               target="_blank"

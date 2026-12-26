@@ -102,12 +102,15 @@ app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
 });
 
 // HTTPS redirect in production & strict security headers
+const SAFE_HOST_PATTERN = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/;
 app.use((req: Request, res: Response, next: NextFunction) => {
-  const host = req.get('host') || '';
-  const isHttps = req.secure || req.get('x-forwarded-proto') === 'https';
+  const rawHost = (req.get('host') || '').trim();
+  const host = SAFE_HOST_PATTERN.test(rawHost) ? rawHost : '';
+  const isHttps = req.secure || (req.get('x-forwarded-proto') || '').split(',')[0].trim() === 'https';
 
   if (process.env.NODE_ENV === 'production' && !isHttps && host && !host.includes('localhost') && !host.startsWith('127.0.0.1')) {
-    return res.redirect(301, `https://${host}${req.originalUrl}`);
+    const safePath = req.originalUrl.startsWith('/') && !req.originalUrl.startsWith('//') ? req.originalUrl : '/';
+    return res.redirect(301, `https://${host}${safePath}`);
   }
 
   if (isHttps) {
@@ -147,6 +150,18 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   if (req.method === 'OPTIONS') {
     return res.status(204).end();
   }
+  next();
+});
+
+// Versioned HTTPS API v1 alias (/api/v1/* -> /api/*)
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.url === '/api/v1' || req.url.startsWith('/api/v1/') || req.url.startsWith('/api/v1?')) {
+    req.url = req.url.replace(/^\/api\/v1(?=\/|\?|$)/, '/api');
+    res.setHeader('X-API-Version', 'v1');
+  }
+  const isHttps = req.secure || (req.get('x-forwarded-proto') || '').split(',')[0].trim() === 'https';
+  res.setHeader('X-Zaynoor-API', '3.1');
+  res.setHeader('X-Zaynoor-Protocol', isHttps ? 'https' : 'http-local');
   next();
 });
 
@@ -2843,43 +2858,344 @@ app.post('/api/language/detect', (req: Request, res: Response) => {
   res.json({ success: true, ...detected });
 });
 
-app.get('/api/docs', (_req: Request, res: Response) => {
-  res.json({
-    platform: 'Zaynoor AI Platform API',
-    version: '3.0.0',
-    authentication: 'Bearer HMAC-SHA256 session tokens via /api/auth/login or /api/auth/admin-login',
-    endpoints: [
-      { method: 'GET', path: '/api/health', description: 'Service status & active model inventory' },
-      { method: 'POST', path: '/api/chat', description: 'Multilingual Gemini chat with voice context & attachment Q&A' },
-      { method: 'POST', path: '/api/voice/synthesize', description: 'Gemini v1beta TTS (gemini-3.8-flash-lite-tts WAV output)' },
-      { method: 'POST', path: '/api/voice/transcribe', description: 'Gemini audio transcription (gemini-3.5-transcribe)' },
-      { method: 'POST', path: '/api/translate', description: 'Neural translation across 24+ languages including Urdu & Roman Urdu' },
-      { method: 'POST', path: '/api/language/detect', description: 'Automatic language & RTL script detection' },
-      { method: 'GET/POST', path: '/api/conversations', description: 'Persistent conversation history' },
-      { method: 'GET/POST', path: '/api/user/preferences', description: 'User voice, language, and response preferences' },
-      { method: 'POST', path: '/api/auth/register', description: 'Account registration with scrypt password hashing' },
-      { method: 'POST', path: '/api/auth/login', description: 'Email/password sign-in returning Bearer token' },
-      { method: 'GET', path: '/api/admin/api-status', description: 'Admin-only provider connectivity, token telemetry & error logs' },
-    ],
-  });
-});
-
-// 11. Dynamic XML Sitemap, Sitemap Index & Robots routes for SEO
+// 11. Complete HTTPS API Directory, OpenAPI 3.1 Spec, Links Registry & Dynamic SEO Routes
 const resolvePublicBaseUrl = (req: Request): string => {
   const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
-  const forwardedHost = (req.get('x-forwarded-host') || '').split(',')[0].trim();
-  const host = forwardedHost || req.get('host') || 'zaynoor.ai';
-  if (configured && (host.includes('localhost') || host.startsWith('127.0.0.1'))) {
-    return configured;
+  const rawForwardedHost = (req.get('x-forwarded-host') || '').split(',')[0].trim();
+  const rawHost = rawForwardedHost || (req.get('host') || '').trim();
+  const host = SAFE_HOST_PATTERN.test(rawHost) ? rawHost : '';
+
+  if (configured && /^https?:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(configured)) {
+    if (!host || host.includes('localhost') || host.startsWith('127.0.0.1')) {
+      return configured;
+    }
   }
   const forwardedProto = (req.get('x-forwarded-proto') || '').split(',')[0].trim();
-  const isHttps = req.secure || forwardedProto === 'https' || !host.includes('localhost');
+  const isHttps = req.secure || forwardedProto === 'https' || (Boolean(host) && !host.includes('localhost') && !host.startsWith('127.0.0.1'));
   const proto = isHttps ? 'https' : 'http';
-  if (host.includes('localhost') || host.startsWith('127.0.0.1')) {
-    return 'https://zaynoor.ai';
+  if (!host || host.includes('localhost') || host.startsWith('127.0.0.1')) {
+    return configured && /^https:\/\//.test(configured) ? configured : 'https://zaynoor.ai';
   }
   return `${proto}://${host}`;
 };
+
+const resolveCanonicalHttpsBase = (req: Request): string => {
+  const resolved = resolvePublicBaseUrl(req);
+  if (resolved.startsWith('https://')) return resolved;
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (/^https:\/\/[a-zA-Z0-9.-]+(:\d{1,5})?$/.test(configured)) return configured;
+  return resolved.replace(/^http:\/\//i, 'https://');
+};
+
+interface ApiCatalogEntry {
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  path: string;
+  category: 'System & HTTPS' | 'AI & Voice' | 'Media & Builders' | 'Projects & Content' | 'Auth & Wallet' | 'Admin & Backups';
+  auth: 'Public' | 'User / Bearer' | 'Admin Bearer';
+  description: string;
+  testableGet?: boolean;
+}
+
+const API_ENDPOINT_CATALOG: ApiCatalogEntry[] = [
+  // System & HTTPS
+  { method: 'GET', path: '/api/health', category: 'System & HTTPS', auth: 'Public', description: 'Live server health status, uptime, and active model inventory', testableGet: true },
+  { method: 'GET', path: '/api/https/status', category: 'System & HTTPS', auth: 'Public', description: 'Live HTTPS/TLS transport inspection, HSTS, CORS & security headers', testableGet: true },
+  { method: 'GET', path: '/api/backend/status', category: 'System & HTTPS', auth: 'Public', description: 'Disk-backed database engine stats & collection record counts', testableGet: true },
+  { method: 'GET', path: '/api/system/metrics', category: 'System & HTTPS', auth: 'Public', description: 'Runtime memory, Node version, uptime & DB snapshot summary', testableGet: true },
+  { method: 'GET', path: '/api/docs', category: 'System & HTTPS', auth: 'Public', description: 'Complete HTTPS API directory with live v1 & canonical URLs', testableGet: true },
+  { method: 'GET', path: '/api/openapi.json', category: 'System & HTTPS', auth: 'Public', description: 'OpenAPI 3.1.0 machine-readable specification (JSON)', testableGet: true },
+  { method: 'GET', path: '/api/links', category: 'System & HTTPS', auth: 'Public', description: 'Complete directory of live HTTPS page, API, SEO & PWA links', testableGet: true },
+
+  // AI & Voice
+  { method: 'POST', path: '/api/chat', category: 'AI & Voice', auth: 'Public', description: 'Multilingual Gemini AI chat with voice context & document Q&A' },
+  { method: 'POST', path: '/api/voice/synthesize', category: 'AI & Voice', auth: 'Public', description: 'Gemini Text-to-Speech WAV audio synthesis' },
+  { method: 'POST', path: '/api/voice/transcribe', category: 'AI & Voice', auth: 'Public', description: 'Gemini Speech-to-Text audio transcription (Urdu, English, Roman Urdu)' },
+  { method: 'POST', path: '/api/translate', category: 'AI & Voice', auth: 'Public', description: 'Neural translation across 24+ world languages & Roman Urdu' },
+  { method: 'POST', path: '/api/language/detect', category: 'AI & Voice', auth: 'Public', description: 'Automatic language & RTL script detection' },
+  { method: 'POST', path: '/api/tool/generate', category: 'AI & Voice', auth: 'Public', description: 'Unified generator powering 70+ Zaynoor AI tools' },
+  { method: 'POST', path: '/api/seo/audit', category: 'AI & Voice', auth: 'Public', description: 'SEO, GEO, AEO & EAO website audit engine' },
+
+  // Media & Builders
+  { method: 'POST', path: '/api/images/generate', category: 'Media & Builders', auth: 'Public', description: 'AI image generation with automatic project persistence' },
+  { method: 'POST', path: '/api/website-builder/generate', category: 'Media & Builders', auth: 'Public', description: 'Generate responsive HTML/Tailwind websites & save project' },
+  { method: 'POST', path: '/api/android-builder/generate', category: 'Media & Builders', auth: 'Public', description: 'Generate Android WebView or Jetpack Compose Kotlin APK source' },
+  { method: 'POST', path: '/api/video/create', category: 'Media & Builders', auth: 'Public', description: 'Create multi-scene long-form video job (persisted on disk)' },
+  { method: 'GET', path: '/api/video/jobs', category: 'Media & Builders', auth: 'Public', description: 'List persisted video generation jobs & scene status', testableGet: true },
+  { method: 'POST', path: '/api/vercel/deploy', category: 'Media & Builders', auth: 'Public', description: 'Create & persist deployment record for generated sites' },
+
+  // Projects & Content
+  { method: 'GET', path: '/api/projects', category: 'Projects & Content', auth: 'Public', description: 'List saved websites, Android apps, images & video projects', testableGet: true },
+  { method: 'POST', path: '/api/projects', category: 'Projects & Content', auth: 'Public', description: 'Save a new project artifact to backend database' },
+  { method: 'DELETE', path: '/api/projects/:id', category: 'Projects & Content', auth: 'User / Bearer', description: 'Delete project with owner/admin authorization check' },
+  { method: 'GET', path: '/api/blog', category: 'Projects & Content', auth: 'Public', description: 'Fetch published blog articles', testableGet: true },
+  { method: 'GET', path: '/api/prompts', category: 'Projects & Content', auth: 'Public', description: 'Fetch curated prompt library templates', testableGet: true },
+  { method: 'GET', path: '/api/agents', category: 'Projects & Content', auth: 'Public', description: 'Fetch custom AI agents registry', testableGet: true },
+  { method: 'GET', path: '/api/knowledge', category: 'Projects & Content', auth: 'Public', description: 'Fetch AI knowledge base documents', testableGet: true },
+  { method: 'GET', path: '/api/ads/settings', category: 'Projects & Content', auth: 'Public', description: 'Fetch public AdSense slot visibility configuration', testableGet: true },
+  { method: 'POST', path: '/api/newsletter/subscribe', category: 'Projects & Content', auth: 'Public', description: 'Subscribe email address to platform updates' },
+  { method: 'POST', path: '/api/privacy/consent', category: 'Projects & Content', auth: 'Public', description: 'Persist GDPR/cookie consent log entry' },
+  { method: 'POST', path: '/api/contact', category: 'Projects & Content', auth: 'Public', description: 'Submit support or enterprise inquiry' },
+  { method: 'POST', path: '/api/orders', category: 'Projects & Content', auth: 'Public', description: 'Submit custom website/app development order' },
+  { method: 'POST', path: '/api/feedback', category: 'Projects & Content', auth: 'Public', description: 'Submit user rating and product feedback' },
+
+  // Auth & Wallet
+  { method: 'POST', path: '/api/auth/register', category: 'Auth & Wallet', auth: 'Public', description: 'Register new user account with scrypt password hashing' },
+  { method: 'POST', path: '/api/auth/login', category: 'Auth & Wallet', auth: 'Public', description: 'Sign in and receive HMAC-SHA256 Bearer session token' },
+  { method: 'GET', path: '/api/auth/admin-status', category: 'Auth & Wallet', auth: 'Public', description: 'Check whether admin passcode setup is claimed or env-configured', testableGet: true },
+  { method: 'POST', path: '/api/auth/admin-login', category: 'Auth & Wallet', auth: 'Public', description: 'Admin sign-in returning privileged Bearer session token' },
+  { method: 'GET', path: '/api/conversations', category: 'Auth & Wallet', auth: 'User / Bearer', description: 'List user chat conversations' },
+  { method: 'GET', path: '/api/user/preferences', category: 'Auth & Wallet', auth: 'User / Bearer', description: 'Retrieve user language & voice settings' },
+  { method: 'POST', path: '/api/wallet/daily-bonus', category: 'Auth & Wallet', auth: 'Public', description: 'Server-verified daily attendance bonus claim' },
+
+  // Admin & Backups
+  { method: 'GET', path: '/api/admin/api-status', category: 'Admin & Backups', auth: 'Admin Bearer', description: 'Provider connectivity, rate limits & token telemetry' },
+  { method: 'GET', path: '/api/admin/backups', category: 'Admin & Backups', auth: 'Admin Bearer', description: 'List disk snapshots, SHA-256 checksums & auto-backup config' },
+  { method: 'POST', path: '/api/admin/backups/create', category: 'Admin & Backups', auth: 'Admin Bearer', description: 'Create instant SHA-256 verified database snapshot' },
+  { method: 'GET', path: '/api/admin/backup', category: 'Admin & Backups', auth: 'Admin Bearer', description: 'Download credential-redacted full database JSON export' },
+  { method: 'POST', path: '/api/admin/backups/import', category: 'Admin & Backups', auth: 'Admin Bearer', description: 'Import & safely restore JSON backup with pre-restore safety copy' },
+  { method: 'GET', path: '/api/admin/projects/export', category: 'Admin & Backups', auth: 'Admin Bearer', description: 'Export saved projects archive as CSV' },
+  { method: 'GET', path: '/api/admin/newsletter/export', category: 'Admin & Backups', auth: 'Admin Bearer', description: 'Export newsletter subscribers list as CSV' },
+];
+
+interface WebsiteLinkEntry {
+  id: string;
+  path: string;
+  titleEn: string;
+  titleUr: string;
+  category: 'Core AI' | 'Creative & Media' | 'Builders & Deploy' | 'Business & Earning' | 'SEO & Developers' | 'Support & Legal' | 'Admin Consoles';
+}
+
+const WEBSITE_LINKS_CATALOG: WebsiteLinkEntry[] = [
+  { id: 'home', path: '/', titleEn: 'Home Portal', titleUr: 'ہوم پورٹل', category: 'Core AI' },
+  { id: 'chat', path: '/chat', titleEn: 'AI Chat & Voice Assistant', titleUr: 'اے آئی چیٹ اور وائس', category: 'Core AI' },
+  { id: 'explore-tools', path: '/explore-tools', titleEn: 'Explore 70+ AI Tools', titleUr: 'تمام 70+ ٹولز', category: 'Core AI' },
+  { id: 'translator', path: '/translator', titleEn: 'Multilingual Translator', titleUr: 'اردو و عالمی مترجم', category: 'Core AI' },
+  { id: 'writing', path: '/writing', titleEn: 'AI Writing Assistant', titleUr: 'اے آئی رائٹنگ', category: 'Core AI' },
+  { id: 'coding-assistant', path: '/coding-assistant', titleEn: 'Coding Assistant', titleUr: 'کوڈنگ اسسٹنٹ', category: 'Core AI' },
+  { id: 'models', path: '/models', titleEn: 'Model Directory', titleUr: 'ماڈل ڈائرکٹری', category: 'Core AI' },
+
+  { id: 'image-generator', path: '/image-generator', titleEn: 'AI Image Studio', titleUr: 'امیج اسٹوڈیو', category: 'Creative & Media' },
+  { id: 'logo-maker', path: '/logo-maker', titleEn: 'Logo Maker', titleUr: 'لوگو میکر', category: 'Creative & Media' },
+  { id: 'poster-maker', path: '/poster-maker', titleEn: 'Poster & Thumbnail Maker', titleUr: 'پوسٹر میکر', category: 'Creative & Media' },
+  { id: 'long-video-studio', path: '/long-video-studio', titleEn: 'Long Video Studio (20 Min)', titleUr: 'لانگ ویڈیو اسٹوڈیو', category: 'Creative & Media' },
+  { id: 'voice-assistant', path: '/voice-assistant', titleEn: 'Voice Assistant', titleUr: 'وائس اسسٹنٹ', category: 'Creative & Media' },
+  { id: 'tts', path: '/tts', titleEn: 'Text-to-Speech Studio', titleUr: 'ٹیکسٹ ٹو اسپیچ', category: 'Creative & Media' },
+  { id: 'stt', path: '/stt', titleEn: 'Speech-to-Text', titleUr: 'اسپیچ ٹو ٹیکسٹ', category: 'Creative & Media' },
+
+  { id: 'website-builder', path: '/website-builder', titleEn: 'AI Website Builder', titleUr: 'ویب سائٹ بلڈر', category: 'Builders & Deploy' },
+  { id: 'app-builder', path: '/app-builder', titleEn: 'Android & Web App Builder', titleUr: 'اینڈرائیڈ ایپ بلڈر', category: 'Builders & Deploy' },
+  { id: 'vercel-deploy', path: '/vercel-deploy', titleEn: 'Vercel Deploy Center', titleUr: 'ورسل ڈیپلائے سینٹر', category: 'Builders & Deploy' },
+  { id: 'projects', path: '/projects', titleEn: 'Saved Projects Dashboard', titleUr: 'محفوظ پروجیکٹس', category: 'Builders & Deploy' },
+
+  { id: 'pricing', path: '/pricing', titleEn: 'Pricing Plans', titleUr: 'قیمتیں اور پلانز', category: 'Business & Earning' },
+  { id: 'wallet', path: '/wallet', titleEn: 'Wallet & Cashout', titleUr: 'والٹ و کیش آؤٹ', category: 'Business & Earning' },
+  { id: 'earning-hub', path: '/earning-hub', titleEn: 'Zero-Investment Earning Hub', titleUr: 'مفت کمائی مرکز', category: 'Business & Earning' },
+  { id: 'blog', path: '/blog', titleEn: 'AI Blog & Guides', titleUr: 'بلاگ و رہنمائی', category: 'Business & Earning' },
+
+  { id: 'api-links', path: '/api-links', titleEn: 'HTTPS APIs & Links Hub', titleUr: 'HTTPS APIs اور لنکس حب', category: 'SEO & Developers' },
+  { id: 'seo-audit', path: '/seo-audit', titleEn: 'SEO / GEO / AEO Audit', titleUr: 'ایس ای او آڈٹ', category: 'SEO & Developers' },
+  { id: 'seo-landing', path: '/seo-landing', titleEn: 'SEO Solutions Hub', titleUr: 'ایس ای او سلوشنز', category: 'SEO & Developers' },
+
+  { id: 'about', path: '/about', titleEn: 'About Zaynoor AI', titleUr: 'ہمارے بارے میں', category: 'Support & Legal' },
+  { id: 'help', path: '/help', titleEn: 'Help Center', titleUr: 'ہیلپ سینٹر', category: 'Support & Legal' },
+  { id: 'faq', path: '/faq', titleEn: 'FAQ', titleUr: 'عام سوالات', category: 'Support & Legal' },
+  { id: 'contact', path: '/contact', titleEn: 'Contact Support', titleUr: 'ہم سے رابطہ', category: 'Support & Legal' },
+  { id: 'privacy', path: '/privacy', titleEn: 'Privacy Policy', titleUr: 'پرائیویسی پالیسی', category: 'Support & Legal' },
+  { id: 'terms', path: '/terms', titleEn: 'Terms of Service', titleUr: 'استعمال کی شرائط', category: 'Support & Legal' },
+  { id: 'cookie-policy', path: '/cookie-policy', titleEn: 'Cookie Policy', titleUr: 'کوکی پالیسی', category: 'Support & Legal' },
+  { id: 'safety-policy', path: '/safety-policy', titleEn: 'AI Safety Policy', titleUr: 'سیفٹی پالیسی', category: 'Support & Legal' },
+  { id: 'disclaimer', path: '/disclaimer', titleEn: 'Legal Disclaimer', titleUr: 'ڈسکلیمر', category: 'Support & Legal' },
+
+  { id: 'admin', path: '/admin', titleEn: 'Admin Dashboard & Backups', titleUr: 'ایڈمن ڈیش بورڈ', category: 'Admin Consoles' },
+  { id: 'admin-ads', path: '/admin-ads', titleEn: 'Ads Management', titleUr: 'اشتہارات کنٹرول', category: 'Admin Consoles' },
+  { id: 'admin-payouts', path: '/admin-payouts', titleEn: 'Payout Approvals', titleUr: 'پے آؤٹ منظوریاں', category: 'Admin Consoles' },
+  { id: 'settings', path: '/settings', titleEn: 'Security & Settings', titleUr: 'سیکیورٹی ترتیبات', category: 'Admin Consoles' },
+];
+
+const buildOpenApiSpec = (baseUrl: string) => {
+  const paths: Record<string, any> = {};
+  for (const ep of API_ENDPOINT_CATALOG) {
+    const openApiPath = ep.path.replace(/:([a-zA-Z0-9_]+)/g, '{$1}');
+    const v1OpenApiPath = openApiPath.replace(/^\/api\//, '/api/v1/');
+    const methodKey = ep.method.toLowerCase();
+    const pathParams = [...ep.path.matchAll(/:([a-zA-Z0-9_]+)/g)].map((m) => ({
+      name: m[1],
+      in: 'path',
+      required: true,
+      schema: { type: 'string' },
+    }));
+    const operation = {
+      tags: [ep.category],
+      summary: ep.description,
+      ...(pathParams.length ? { parameters: pathParams } : {}),
+      ...(ep.auth !== 'Public' ? { security: [{ bearerAuth: [] }] } : {}),
+      responses: {
+        '200': { description: 'Success response (JSON)' },
+        ...(ep.auth !== 'Public' ? { '401': { description: 'Authentication required' } } : {}),
+        '429': { description: 'Rate limit exceeded' },
+      },
+    };
+    paths[v1OpenApiPath] = { ...(paths[v1OpenApiPath] || {}), [methodKey]: operation };
+    paths[openApiPath] = { ...(paths[openApiPath] || {}), [methodKey]: operation };
+  }
+
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'Zaynoor AI HTTPS Platform API',
+      version: '3.1.0',
+      description: 'Production HTTPS REST API for Zaynoor AI multilingual chat, voice, image/video/app/web builders, projects, blog, wallet, and automated backups.',
+      contact: { name: 'Zaynoor AI Platform', url: `${baseUrl}/contact` },
+    },
+    servers: [
+      { url: baseUrl, description: 'Live Canonical HTTPS Server' },
+    ],
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'HMAC-SHA256 Token',
+        },
+      },
+    },
+    paths,
+  };
+};
+
+// HTTPS / TLS Transport Status Endpoint
+app.get('/api/https/status', (req: Request, res: Response) => {
+  const canonicalHttpsBase = resolveCanonicalHttpsBase(req);
+  const forwardedProto = (req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  const isHttpsActive = req.secure || forwardedProto === 'https';
+
+  res.json({
+    success: true,
+    isHttpsActive,
+    transportMode: isHttpsActive ? 'HTTPS / TLS Active' : 'Local HTTP (TLS terminated by HTTPS proxy in production)',
+    redirectEnforcement: process.env.NODE_ENV === 'production' ? '301 HTTP -> HTTPS active' : 'Ready (active when NODE_ENV=production behind proxy)',
+    hstsEnabled: isHttpsActive,
+    hstsPolicy: 'max-age=31536000; includeSubDomains',
+    canonicalHttpsBase,
+    apiV1BaseUrl: `${canonicalHttpsBase}/api/v1`,
+    apiLegacyBaseUrl: `${canonicalHttpsBase}/api`,
+    openApiUrl: `${canonicalHttpsBase}/api/openapi.json`,
+    docsUrl: `${canonicalHttpsBase}/api/docs`,
+    linksUrl: `${canonicalHttpsBase}/api/links`,
+    apiCatalogUrl: `${canonicalHttpsBase}/.well-known/api-catalog`,
+    securityTxtUrl: `${canonicalHttpsBase}/.well-known/security.txt`,
+    securityHeaders: {
+      strictTransportSecurity: isHttpsActive,
+      contentSecurityPolicy: true,
+      xContentTypeOptions: 'nosniff',
+      referrerPolicy: 'strict-origin-when-cross-origin',
+      scopedCors: true,
+      slidingWindowRateLimit: true,
+    },
+    checkedAt: new Date().toISOString(),
+  });
+});
+
+// Upgraded API Documentation Endpoint
+app.get('/api/docs', (req: Request, res: Response) => {
+  const canonicalHttpsBase = resolveCanonicalHttpsBase(req);
+  res.json({
+    platform: 'Zaynoor AI Platform HTTPS API',
+    version: '3.1.0',
+    canonicalHttpsBase,
+    v1BaseUrl: `${canonicalHttpsBase}/api/v1`,
+    openApiUrl: `${canonicalHttpsBase}/api/openapi.json`,
+    linksUrl: `${canonicalHttpsBase}/api/links`,
+    httpsStatusUrl: `${canonicalHttpsBase}/api/https/status`,
+    apiCatalogUrl: `${canonicalHttpsBase}/.well-known/api-catalog`,
+    authentication: 'Bearer HMAC-SHA256 session tokens via /api/v1/auth/login or /api/v1/auth/admin-login',
+    totalEndpoints: API_ENDPOINT_CATALOG.length,
+    endpoints: API_ENDPOINT_CATALOG.map((ep) => ({
+      ...ep,
+      v1Path: ep.path.replace(/^\/api\//, '/api/v1/'),
+      httpsUrl: `${canonicalHttpsBase}${ep.path}`,
+      v1HttpsUrl: `${canonicalHttpsBase}${ep.path.replace(/^\/api\//, '/api/v1/')}`,
+    })),
+  });
+});
+
+// OpenAPI 3.1 Specification Endpoint
+app.get(['/api/openapi.json', '/openapi.json'], (req: Request, res: Response) => {
+  const canonicalHttpsBase = resolveCanonicalHttpsBase(req);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json(buildOpenApiSpec(canonicalHttpsBase));
+});
+
+// Complete Live HTTPS Links Directory Endpoint
+app.get('/api/links', (req: Request, res: Response) => {
+  const canonicalHttpsBase = resolveCanonicalHttpsBase(req);
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({
+    success: true,
+    platform: 'Zaynoor AI',
+    canonicalHttpsBase,
+    generatedAt: new Date().toISOString(),
+    discovery: [
+      { id: 'openapi', label: 'OpenAPI 3.1 Spec (JSON)', url: `${canonicalHttpsBase}/api/openapi.json`, type: 'application/json' },
+      { id: 'api-docs', label: 'HTTPS API Directory (JSON)', url: `${canonicalHttpsBase}/api/docs`, type: 'application/json' },
+      { id: 'https-status', label: 'HTTPS / TLS Status Check', url: `${canonicalHttpsBase}/api/https/status`, type: 'application/json' },
+      { id: 'api-catalog', label: 'Well-Known API Catalog (RFC 9727)', url: `${canonicalHttpsBase}/.well-known/api-catalog`, type: 'application/linkset+json' },
+      { id: 'security-txt', label: 'Security Policy (RFC 9116)', url: `${canonicalHttpsBase}/.well-known/security.txt`, type: 'text/plain' },
+    ],
+    seoAndPwa: [
+      { id: 'sitemap', label: 'XML Sitemap', url: `${canonicalHttpsBase}/sitemap.xml`, type: 'application/xml' },
+      { id: 'sitemap-index', label: 'Sitemap Index XML', url: `${canonicalHttpsBase}/sitemap_index.xml`, type: 'application/xml' },
+      { id: 'robots', label: 'Robots.txt', url: `${canonicalHttpsBase}/robots.txt`, type: 'text/plain' },
+      { id: 'ads-txt', label: 'Google AdSense ads.txt', url: `${canonicalHttpsBase}/ads.txt`, type: 'text/plain' },
+      { id: 'manifest', label: 'PWA App Manifest', url: `${canonicalHttpsBase}/manifest.json`, type: 'application/manifest+json' },
+    ],
+    pages: WEBSITE_LINKS_CATALOG.map((item) => ({
+      ...item,
+      url: `${canonicalHttpsBase}${item.path}`,
+    })),
+    apis: API_ENDPOINT_CATALOG.map((ep) => ({
+      ...ep,
+      v1Path: ep.path.replace(/^\/api\//, '/api/v1/'),
+      url: `${canonicalHttpsBase}${ep.path}`,
+      v1Url: `${canonicalHttpsBase}${ep.path.replace(/^\/api\//, '/api/v1/')}`,
+    })),
+  });
+});
+
+// RFC 9116 Well-Known security.txt
+app.get('/.well-known/security.txt', (req: Request, res: Response) => {
+  const canonicalHttpsBase = resolveCanonicalHttpsBase(req);
+  const expires = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+  const body = `Contact: ${canonicalHttpsBase}/contact
+Canonical: ${canonicalHttpsBase}/.well-known/security.txt
+Policy: ${canonicalHttpsBase}/safety-policy
+Preferred-Languages: en, ur
+Expires: ${expires}
+`;
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.status(200).send(body);
+});
+
+// RFC 9727 Well-Known API Catalog
+app.get('/.well-known/api-catalog', (req: Request, res: Response) => {
+  const canonicalHttpsBase = resolveCanonicalHttpsBase(req);
+  res.setHeader('Content-Type', 'application/linkset+json; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.status(200).json({
+    linkset: [
+      {
+        anchor: `${canonicalHttpsBase}/api/v1`,
+        'service-desc': [{ href: `${canonicalHttpsBase}/api/openapi.json`, type: 'application/json' }],
+        'service-doc': [{ href: `${canonicalHttpsBase}/api-links`, type: 'text/html' }],
+        status: [{ href: `${canonicalHttpsBase}/api/https/status`, type: 'application/json' }],
+      },
+    ],
+  });
+});
 
 const PUBLIC_SITEMAP_ROUTES = [
   '/', '/chat', '/explore-tools', '/models', '/writing', '/rewriter', '/grammar',
@@ -2894,7 +3210,7 @@ const PUBLIC_SITEMAP_ROUTES = [
   '/custom-agents', '/knowledge-base', '/pricing', '/subscription', '/help',
   '/contact', '/faq', '/about', '/privacy', '/terms', '/cookie-policy',
   '/safety-policy', '/disclaimer', '/blog', '/wallet', '/earning-hub',
-  '/vercel-deploy', '/seo-audit',
+  '/vercel-deploy', '/seo-audit', '/api-links',
 ];
 
 const sendUrlsetSitemap = (req: Request, res: Response) => {
