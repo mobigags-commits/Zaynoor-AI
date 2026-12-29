@@ -63,6 +63,10 @@ const COLLECTION_LABELS: Record<string, string> = {
   promptTemplates: 'Prompts',
   customAgents: 'Custom Agents',
   knowledgeDocs: 'Knowledge Base',
+  seoAudits: 'SEO Audits',
+  toolHistory: 'Tool History',
+  userApiKeys: 'API Keys (Hashed)',
+  earningEvents: 'Earning Logs',
   auditLogs: 'Audit Logs',
 };
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
@@ -18,14 +18,7 @@ import {
   Laptop,
 } from 'lucide-react';
 
-const getInitialDevKey = (): string => {
-  if (typeof window === 'undefined') return 'zn_key_uninitialized';
-  const existing = localStorage.getItem('zaynoor_dev_key');
-  if (existing) return existing;
-  const generated = `zn_dev_${Math.random().toString(36).slice(2, 10)}${Math.random().toString(36).slice(2, 10)}`;
-  localStorage.setItem('zaynoor_dev_key', generated);
-  return generated;
-};
+const MASKED_UNSET = 'No server key generated yet — click Rotate Key';
 
 export const SecuritySettingsPage: React.FC = () => {
   const {
@@ -39,7 +32,7 @@ export const SecuritySettingsPage: React.FC = () => {
     setCurrentRoute,
   } = useApp();
   const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
-  const [apiKey, setApiKey] = useState<string>(getInitialDevKey);
+  const [apiKey, setApiKey] = useState<string>(MASKED_UNSET);
   const [showKey, setShowKey] = useState(false);
   const [copied, setCopied] = useState(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -52,19 +45,51 @@ export const SecuritySettingsPage: React.FC = () => {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
 
+  useEffect(() => {
+    const uid = encodeURIComponent(user.id || 'guest');
+    authFetch(`/api/user/api-keys?userId=${uid}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.apiKey?.keyPrefix) setApiKey(d.apiKey.keyPrefix);
+      })
+      .catch(() => {});
+    authFetch(`/api/user/preferences?userId=${uid}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (typeof d?.preferences?.twoFactorEnabled === 'boolean') {
+          setTwoFactorEnabled(d.preferences.twoFactorEnabled);
+        }
+      })
+      .catch(() => {});
+  }, [user.id]);
+
   const handleCopyApiKey = () => {
+    if (apiKey === MASKED_UNSET) return;
     navigator.clipboard.writeText(apiKey);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleRegenerateKey = () => {
-    const newKey = `zn_dev_${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}`;
-    setApiKey(newKey);
-    localStorage.setItem('zaynoor_dev_key', newKey);
+  const handleRegenerateKey = async () => {
     setErrorNotice(null);
-    setSavedNotice('API Key regenerated successfully. Previous key has been revoked.');
-    setTimeout(() => setSavedNotice(null), 4000);
+    try {
+      const res = await authFetch('/api/user/api-keys/rotate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: user.id || 'guest', label: 'Primary Developer Key' }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.key) {
+        setErrorNotice(data.error || 'Could not rotate API key.');
+        return;
+      }
+      setApiKey(data.key);
+      setShowKey(true);
+      setSavedNotice('New developer key generated and saved securely on server (hashed). Copy it now!');
+      setTimeout(() => setSavedNotice(null), 6000);
+    } catch {
+      setErrorNotice('Network error rotating developer key.');
+    }
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
@@ -183,8 +208,14 @@ export const SecuritySettingsPage: React.FC = () => {
             </div>
             <button
               onClick={() => {
-                setTwoFactorEnabled(!twoFactorEnabled);
-                setSavedNotice(twoFactorEnabled ? '2FA disabled.' : '2FA activated successfully.');
+                const next = !twoFactorEnabled;
+                setTwoFactorEnabled(next);
+                authFetch('/api/user/preferences', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ userId: user.id || 'guest', twoFactorEnabled: next }),
+                }).catch(() => {});
+                setSavedNotice(next ? '2FA preference saved on server.' : '2FA preference disabled.');
                 setTimeout(() => setSavedNotice(null), 3000);
               }}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${

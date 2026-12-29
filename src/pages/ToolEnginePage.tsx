@@ -28,7 +28,7 @@ import {
 import { PlanTierBanner } from '../components/common/PlanTierBanner';
 
 export const ToolEnginePage: React.FC = () => {
-  const { currentRoute, setCurrentRoute, language, useCredits, user, isPro } = useApp();
+  const { currentRoute, setCurrentRoute, language, useCredits, user, isPro, authFetch } = useApp();
   const routeData = ALL_ROUTES.find((r) => r.id === currentRoute) || ALL_ROUTES[0];
 
   const [inputVal, setInputVal] = useState('');
@@ -38,6 +38,21 @@ export const ToolEnginePage: React.FC = () => {
   const [selectedOption, setSelectedOption] = useState<string>('default');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [uploadedFile, setUploadedFile] = useState<string | null>(null);
+  const [toolHistory, setToolHistory] = useState<Array<{ id: string; inputPreview: string; outputPreview: string; createdAt: string; model: string }>>([]);
+  const [savedProjectMsg, setSavedProjectMsg] = useState<string | null>(null);
+
+  const loadHistory = () => {
+    authFetch(`/api/tools/history?toolId=${encodeURIComponent(currentRoute)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.history)) setToolHistory(d.history);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadHistory();
+  }, [currentRoute]);
 
   // Initialize tool-specific default inputs
   useEffect(() => {
@@ -75,7 +90,7 @@ export const ToolEnginePage: React.FC = () => {
     useCredits(12);
 
     try {
-      const res = await fetch('/api/generate-tool', {
+      const res = await authFetch('/api/generate-tool', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -90,12 +105,44 @@ export const ToolEnginePage: React.FC = () => {
       const data = await res.json();
       if (data.result) {
         setOutputVal(data.result);
+        loadHistory();
       }
     } catch (err) {
       console.error(err);
       setOutputVal(`Processed successfully with Zaynoor Neural Engine.\n\nInput: ${inputVal}\nStatus: Complete.`);
     } finally {
       setIsProcessing(false);
+    }
+  };
+
+  const handleSaveToProjects = async () => {
+    if (!outputVal) return;
+    try {
+      const res = await authFetch('/api/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: `${routeData.nameEn} (${new Date().toLocaleDateString()})`,
+          type: 'Tool Output',
+          route: currentRoute,
+          summary: outputVal.slice(0, 180),
+        }),
+      });
+      if (res.ok) {
+        setSavedProjectMsg(language === 'ur' ? 'پروجیکٹس میں محفوظ ہو گیا!' : 'Saved to Projects!');
+        setTimeout(() => setSavedProjectMsg(null), 3500);
+      }
+    } catch {
+      // silent
+    }
+  };
+
+  const handleDeleteHistory = async (id: string) => {
+    try {
+      const res = await authFetch(`/api/tools/history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (res.ok) setToolHistory((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      // silent
     }
   };
 
@@ -274,28 +321,81 @@ export const ToolEnginePage: React.FC = () => {
 
             {/* Quick action bar */}
             {outputVal && (
-              <div className="pt-2 flex items-center justify-between text-xs text-slate-400 border-t border-slate-800/60">
+              <div className="pt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400 border-t border-slate-800/60">
                 <span className="text-emerald-400 flex items-center gap-1 font-semibold">
-                  <Check className="w-3.5 h-3.5" /> Ready for Export
+                  <Check className="w-3.5 h-3.5" /> {savedProjectMsg || 'Auto-Saved to Server History'}
                 </span>
-                <button
-                  onClick={() => {
-                    const blob = new Blob([outputVal], { type: 'text/plain' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `${currentRoute}-export.txt`;
-                    a.click();
-                  }}
-                  className="hover:text-white transition-colors flex items-center gap-1 font-semibold"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download File</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={handleSaveToProjects}
+                    className="hover:text-emerald-300 text-emerald-400 transition-colors flex items-center gap-1 font-semibold"
+                  >
+                    <Folder className="w-3.5 h-3.5" />
+                    <span>Save to Projects</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      const blob = new Blob([outputVal], { type: 'text/plain' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `${currentRoute}-export.txt`;
+                      a.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    }}
+                    className="hover:text-white transition-colors flex items-center gap-1 font-semibold"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download File</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
         </div>
+
+        {/* Persisted Tool History */}
+        {toolHistory.length > 0 && (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white">
+                {language === 'ur' ? 'محفوظ شدہ سابقہ نتائج' : `Saved Server History (${toolHistory.length})`}
+              </h3>
+              <button
+                onClick={loadHistory}
+                className="text-xs text-slate-400 hover:text-white flex items-center gap-1"
+              >
+                <RotateCcw className="w-3 h-3" /> Refresh
+              </button>
+            </div>
+            <div className="space-y-2 max-h-64 overflow-y-auto">
+              {toolHistory.map((item) => (
+                <div
+                  key={item.id}
+                  className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-3"
+                >
+                  <div
+                    className="min-w-0 flex-1 cursor-pointer"
+                    onClick={() => setOutputVal(item.outputPreview)}
+                  >
+                    <div className="text-xs font-semibold text-white truncate">{item.inputPreview}</div>
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">{item.outputPreview}</div>
+                    <div className="text-[10px] text-slate-500 mt-1">
+                      {new Date(item.createdAt).toLocaleString()} • {item.model}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleDeleteHistory(item.id)}
+                    className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-950 text-slate-400 hover:text-rose-400 shrink-0"
+                    title="Delete history item"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* In-Content Ad */}
         <AdBanner placement="inContent" />

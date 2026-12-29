@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { SEOHead } from '../components/common/SEOHead';
 import { AdBanner } from '../components/layout/AdBanner';
@@ -98,8 +98,41 @@ export const BlogPage: React.FC = () => {
   const { setCurrentRoute, language } = useApp();
   const [search, setSearch] = useState('');
   const [selectedPost, setSelectedPost] = useState<BlogPost | null>(null);
+  const [posts, setPosts] = useState<BlogPost[]>(BLOG_POSTS);
 
-  const filtered = BLOG_POSTS.filter(
+  useEffect(() => {
+    fetch('/api/blog')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.posts) && d.posts.length > 0) {
+          const serverPosts: BlogPost[] = d.posts.map((p: any) => ({
+            id: p.id,
+            slug: p.slug,
+            titleEn: p.titleEn,
+            titleUr: p.titleUr || p.titleEn,
+            excerptEn: p.excerptEn || '',
+            excerptUr: p.excerptUr || p.excerptEn || '',
+            contentEn: p.contentEn || '',
+            contentUr: p.contentUr || p.contentEn || '',
+            category: p.category || 'Engineering',
+            author: p.author || 'Zaynoor Research Team',
+            date: p.date || new Date(p.createdAt || Date.now()).toLocaleDateString(),
+            readTime: p.readTime || '5 min read',
+            image: p.image || 'https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=800&auto=format&fit=crop&q=80',
+            tags: Array.isArray(p.tags) ? p.tags : ['AI'],
+          }));
+          const serverIds = new Set(serverPosts.map((s) => s.slug || s.id));
+          const merged = [
+            ...serverPosts,
+            ...BLOG_POSTS.filter((b) => !serverIds.has(b.slug || b.id)),
+          ];
+          setPosts(merged);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const filtered = posts.filter(
     (p) =>
       p.titleEn.toLowerCase().includes(search.toLowerCase()) ||
       p.titleUr.toLowerCase().includes(search.toLowerCase()) ||

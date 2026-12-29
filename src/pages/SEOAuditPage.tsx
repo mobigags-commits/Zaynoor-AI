@@ -34,6 +34,8 @@ export const SEOAuditPage: React.FC = () => {
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditComplete, setAuditComplete] = useState(true);
   const [copiedSitemapUrl, setCopiedSitemapUrl] = useState(false);
+  const [savedAudits, setSavedAudits] = useState<Array<{ id: string; url: string; seoScore: number; geoScore: number; aeoScore: number; eaoScore: number; createdAt: string }>>([]);
+  const [latestAuditMsg, setLatestAuditMsg] = useState<string | null>(null);
   const [sitemapCheck, setSitemapCheck] = useState<SitemapLiveCheck>({
     loading: true,
     statusCode: null,
@@ -88,17 +90,41 @@ export const SEOAuditPage: React.FC = () => {
     }
   };
 
+  const loadSavedAudits = () => {
+    fetch('/api/seo/audits')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.audits)) setSavedAudits(d.audits);
+      })
+      .catch(() => {});
+  };
+
   useEffect(() => {
     verifyLiveSitemap();
+    loadSavedAudits();
   }, []);
 
-  const handleRunAudit = () => {
+  const handleRunAudit = async () => {
     setIsAuditing(true);
+    setLatestAuditMsg(null);
     verifyLiveSitemap();
-    setTimeout(() => {
+    try {
+      const res = await fetch('/api/seo/audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl.trim(), content: contentToAudit.trim() }),
+      });
+      const data = await res.json();
+      if (res.ok && data.audit) {
+        setLatestAuditMsg(data.audit.summary);
+        loadSavedAudits();
+      }
+    } catch {
+      // ignore offline
+    } finally {
       setIsAuditing(false);
       setAuditComplete(true);
-    }, 600);
+    }
   };
 
   return (
@@ -438,6 +464,38 @@ export const SEOAuditPage: React.FC = () => {
             </div>
           </div>
         )}
+
+        {/* Saved Server SEO Audit Reports */}
+        <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-white">
+              Saved Server SEO Audit Reports ({savedAudits.length})
+            </h2>
+            {latestAuditMsg && (
+              <span className="text-[11px] text-emerald-400 font-semibold">{latestAuditMsg}</span>
+            )}
+          </div>
+          {savedAudits.length === 0 ? (
+            <p className="text-xs text-slate-400">Run an audit above to save your first report to the backend database.</p>
+          ) : (
+            <div className="divide-y divide-slate-800 max-h-60 overflow-y-auto">
+              {savedAudits.map((a) => (
+                <div key={a.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-mono text-emerald-400 truncate">{a.url}</div>
+                    <div className="text-[11px] text-slate-500">{new Date(a.createdAt).toLocaleString()}</div>
+                  </div>
+                  <div className="flex items-center gap-2 font-bold">
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300">SEO {a.seoScore}</span>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-blue-300">GEO {a.geoScore}</span>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-purple-300">AEO {a.aeoScore}</span>
+                    <span className="px-2 py-0.5 rounded bg-slate-800 text-amber-300">EAO {a.eaoScore}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

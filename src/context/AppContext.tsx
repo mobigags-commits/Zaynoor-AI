@@ -372,6 +372,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const syncUiPrefs = (patch: { uiLanguage?: Language; uiTheme?: Theme; uiCurrency?: 'USD' | 'PKR' }) => {
+    authFetch('/api/user/preferences', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ userId: user.id || 'guest', ...patch }),
+    }).catch(() => {});
+  };
+
   useEffect(() => {
     syncWalletFromServer();
     fetch('/api/ads/settings')
@@ -382,19 +390,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       })
       .catch(() => {});
+    authFetch(`/api/user/preferences?userId=${encodeURIComponent(user.id || 'guest')}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        const p = d?.preferences;
+        if (!p) return;
+        if (p.uiLanguage === 'en' || p.uiLanguage === 'ur') setLanguageState(p.uiLanguage);
+        if (p.uiTheme === 'dark' || p.uiTheme === 'light') setThemeState(p.uiTheme);
+        if (p.uiCurrency === 'USD' || p.uiCurrency === 'PKR') setCurrencyState(p.uiCurrency);
+      })
+      .catch(() => {});
   }, []);
 
   const setCurrency = (c: 'USD' | 'PKR') => {
     setCurrencyState(c);
     localStorage.setItem('zaynoor_currency', c);
+    syncUiPrefs({ uiCurrency: c });
   };
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
+    syncUiPrefs({ uiLanguage: lang });
   };
 
   const toggleTheme = () => {
-    setThemeState((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setThemeState((prev) => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      syncUiPrefs({ uiTheme: next });
+      return next;
+    });
   };
 
   const useCredits = (amount: number): boolean => {

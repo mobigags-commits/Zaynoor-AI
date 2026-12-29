@@ -106,6 +106,18 @@ export const EarningHubPage: React.FC = () => {
         senderName: user.name,
       }),
     }).catch(() => {});
+    fetch('/api/earning/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: user.id || 'guest',
+        userName: user.name,
+        type: 'adsense',
+        amount: Number(estimatedAdRevenue.toFixed(2)),
+        reference: refId,
+        details: `AdSense yield (${estimatedViews} views)`,
+      }),
+    }).catch(() => {});
     setAdCollectFeedback(`Successfully collected ${formatMoney(estimatedAdRevenue)} AdSense revenue into your wallet!`);
     setTimeout(() => setAdCollectFeedback(null), 4000);
   };
@@ -124,17 +136,42 @@ export const EarningHubPage: React.FC = () => {
         senderName: user.name,
       }),
     }).catch(() => {});
+    fetch('/api/earning/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: user.id || 'guest',
+        userName: user.name,
+        type: 'microtask',
+        amount: 1.0,
+        reference: refId,
+        details: `Rating ${selectedRating}/5: ${taskFeedback.slice(0, 120)}`,
+      }),
+    }).catch(() => {});
     setTaskCompleted(true);
     setTimeout(() => setTaskCompleted(false), 5000);
   };
 
   const handleGenerateInvoice = (e: React.FormEvent) => {
     e.preventDefault();
+    const invRef = `INV-${Date.now().toString().slice(-6)}`;
+    fetch('/api/earning/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        userId: user.id || 'guest',
+        userName: user.name,
+        type: 'invoice',
+        amount: Number(invoiceAmount) || 0,
+        reference: invRef,
+        details: `${clientName} — ${projectTitle}`,
+      }),
+    }).catch(() => {});
     const invoiceText = `=====================================================
 ZAYNOOR AI CLIENT INVOICE & PROOF OF SERVICES
 =====================================================
 Invoice Date: ${new Date().toLocaleDateString()}
-Invoice Ref: INV-${Date.now().toString().slice(-6)}
+Invoice Ref: ${invRef}
 
 Client Name: ${clientName}
 Service: ${projectTitle}

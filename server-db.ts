@@ -166,6 +166,10 @@ export interface DBUserPreferences {
   speechVolume: number;
   autoPlayVoice: boolean;
   voiceEngine: 'gemini-tts' | 'browser';
+  uiLanguage?: 'en' | 'ur';
+  uiTheme?: 'dark' | 'light';
+  uiCurrency?: 'USD' | 'PKR';
+  twoFactorEnabled?: boolean;
   updatedAt: string;
 }
 
@@ -340,6 +344,55 @@ export interface DBBackupMetadata {
   counts: Record<string, number>;
 }
 
+export interface DBSeoAudit {
+  id: string;
+  userId: string;
+  url: string;
+  seoScore: number;
+  geoScore: number;
+  aeoScore: number;
+  eaoScore: number;
+  sitemapValid: boolean;
+  robotsValid: boolean;
+  openApiValid: boolean;
+  securityTxtValid: boolean;
+  httpsActive: boolean;
+  summary: string;
+  createdAt: string;
+}
+
+export interface DBToolRun {
+  id: string;
+  userId: string;
+  toolId: string;
+  inputPreview: string;
+  outputPreview: string;
+  language: string;
+  tier: string;
+  model: string;
+  createdAt: string;
+}
+
+export interface DBUserApiKey {
+  userId: string;
+  label: string;
+  keyPrefix: string;
+  keyHash: string;
+  createdAt: string;
+  rotatedAt: string;
+}
+
+export interface DBEarningEvent {
+  id: string;
+  userId: string;
+  userName: string;
+  type: 'adsense' | 'microtask' | 'referral' | 'invoice' | 'daily_bonus';
+  amount: number;
+  reference: string;
+  details: string;
+  createdAt: string;
+}
+
 export interface DatabaseSchema {
   version: string;
   lastUpdated: string;
@@ -364,6 +417,10 @@ export interface DatabaseSchema {
   promptTemplates: DBPromptTemplate[];
   customAgents: DBCustomAgent[];
   knowledgeDocs: DBKnowledgeDoc[];
+  seoAudits: DBSeoAudit[];
+  toolHistory: DBToolRun[];
+  userApiKeys: Record<string, DBUserApiKey>;
+  earningEvents: DBEarningEvent[];
   backupConfig: DBBackupConfig;
 }
 
@@ -647,6 +704,10 @@ const INITIAL_DATABASE: DatabaseSchema = {
     },
   ],
   knowledgeDocs: [],
+  seoAudits: [],
+  toolHistory: [],
+  userApiKeys: {},
+  earningEvents: [],
   backupConfig: DEFAULT_BACKUP_CONFIG,
 };
 
@@ -685,7 +746,7 @@ class DatabaseManager {
     const migrated: DatabaseSchema = {
       ...INITIAL_DATABASE,
       ...clean,
-      version: '4.0.0',
+      version: '4.1.0',
       users: Array.isArray(clean.users) ? clean.users : INITIAL_DATABASE.users,
       contacts: Array.isArray(clean.contacts) ? clean.contacts : [],
       orders: Array.isArray(clean.orders) ? clean.orders : [],
@@ -707,6 +768,10 @@ class DatabaseManager {
       promptTemplates: Array.isArray(clean.promptTemplates) ? clean.promptTemplates : INITIAL_DATABASE.promptTemplates,
       customAgents: Array.isArray(clean.customAgents) ? clean.customAgents : INITIAL_DATABASE.customAgents,
       knowledgeDocs: Array.isArray(clean.knowledgeDocs) ? clean.knowledgeDocs : [],
+      seoAudits: Array.isArray(clean.seoAudits) ? clean.seoAudits : [],
+      toolHistory: Array.isArray(clean.toolHistory) ? clean.toolHistory : [],
+      userApiKeys: clean.userApiKeys && typeof clean.userApiKeys === 'object' ? clean.userApiKeys : {},
+      earningEvents: Array.isArray(clean.earningEvents) ? clean.earningEvents : [],
       backupConfig: { ...DEFAULT_BACKUP_CONFIG, ...(clean.backupConfig || {}) },
     };
 
@@ -789,6 +854,10 @@ class DatabaseManager {
       promptTemplates: this.db.promptTemplates.length,
       customAgents: this.db.customAgents.length,
       knowledgeDocs: this.db.knowledgeDocs.length,
+      seoAudits: this.db.seoAudits.length,
+      toolHistory: this.db.toolHistory.length,
+      userApiKeys: Object.keys(this.db.userApiKeys).length,
+      earningEvents: this.db.earningEvents.length,
       auditLogs: this.db.auditLogs.length,
     };
   }
@@ -1470,9 +1539,14 @@ class DatabaseManager {
       resetToken: undefined,
     }));
     const { adminBootstrappedHash: _hidden, ...safeSettings } = this.db.platformSettings;
+    const safeApiKeys: Record<string, DBUserApiKey> = {};
+    for (const [k, v] of Object.entries(this.db.userApiKeys || {})) {
+      safeApiKeys[k] = { ...v, keyHash: '[REDACTED]' };
+    }
     return {
       ...this.db,
       users: sanitizedUsers,
+      userApiKeys: safeApiKeys,
       platformSettings: safeSettings,
     };
   }
@@ -1583,11 +1657,16 @@ class DatabaseManager {
       resetToken: undefined,
     }));
     const { adminBootstrappedHash: _hidden, ...safeSettings } = envelope.data.platformSettings || DEFAULT_PLATFORM_SETTINGS;
+    const safeApiKeys: Record<string, DBUserApiKey> = {};
+    for (const [k, v] of Object.entries(envelope.data.userApiKeys || {})) {
+      safeApiKeys[k] = { ...v, keyHash: '[REDACTED]' };
+    }
     return {
       meta: envelope.meta,
       data: {
         ...envelope.data,
         users: safeUsers,
+        userApiKeys: safeApiKeys,
         platformSettings: safeSettings,
       },
     };
@@ -1638,6 +1717,14 @@ class DatabaseManager {
     if (!restored.platformSettings.adminBootstrappedHash && currentAdminHash) {
       restored.platformSettings.adminBootstrappedHash = currentAdminHash;
     }
+    const currentKeys = this.db.userApiKeys || {};
+    for (const [uid, rec] of Object.entries(restored.userApiKeys || {})) {
+      if (rec.keyHash === '[REDACTED]' || !rec.keyHash) {
+        if (currentKeys[uid]?.keyHash) {
+          restored.userApiKeys[uid] = { ...rec, keyHash: currentKeys[uid].keyHash };
+        }
+      }
+    }
 
     this.db = restored;
     this.logAction('BACKUP_RESTORED', actor, `Restored database from snapshot ${id} (safety copy: ${safety.id})`, 'warn');
@@ -1657,6 +1744,7 @@ class DatabaseManager {
     const safety = this.createSnapshot('pre-restore', actor);
     const currentUsersByEmail = new Map(this.db.users.map((u) => [u.email.toLowerCase(), u]));
     const currentAdminHash = this.db.platformSettings.adminBootstrappedHash;
+    const currentKeys = this.db.userApiKeys || {};
 
     const restored = this.migrateSchema(candidate);
     restored.users = restored.users.map((u) => {
@@ -1668,6 +1756,13 @@ class DatabaseManager {
     });
     if (!restored.platformSettings.adminBootstrappedHash && currentAdminHash) {
       restored.platformSettings.adminBootstrappedHash = currentAdminHash;
+    }
+    for (const [uid, rec] of Object.entries(restored.userApiKeys || {})) {
+      if (rec.keyHash === '[REDACTED]' || !rec.keyHash) {
+        if (currentKeys[uid]?.keyHash) {
+          restored.userApiKeys[uid] = { ...rec, keyHash: currentKeys[uid].keyHash };
+        }
+      }
     }
 
     this.db = restored;
@@ -1688,6 +1783,116 @@ class DatabaseManager {
     } catch {
       return false;
     }
+  }
+
+  // ===== SEO Audits =====
+  public getSeoAudits(limit = 30): DBSeoAudit[] {
+    return this.db.seoAudits.slice(0, limit);
+  }
+
+  public createSeoAudit(entry: Omit<DBSeoAudit, 'id' | 'createdAt'>): DBSeoAudit {
+    const audit: DBSeoAudit = {
+      ...entry,
+      id: `seo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.db.seoAudits.unshift(audit);
+    if (this.db.seoAudits.length > 100) this.db.seoAudits = this.db.seoAudits.slice(0, 100);
+    this.persist();
+    return audit;
+  }
+
+  // ===== 70+ Tools Generation History =====
+  public getToolHistory(userId?: string, toolId?: string, limit = 50): DBToolRun[] {
+    let items = this.db.toolHistory;
+    if (userId) items = items.filter((t) => t.userId === userId || t.userId === 'guest');
+    if (toolId) items = items.filter((t) => t.toolId === toolId);
+    return items.slice(0, limit);
+  }
+
+  public recordToolRun(entry: Omit<DBToolRun, 'id' | 'createdAt'>): DBToolRun {
+    const run: DBToolRun = {
+      ...entry,
+      id: `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.db.toolHistory.unshift(run);
+    if (this.db.toolHistory.length > 250) this.db.toolHistory = this.db.toolHistory.slice(0, 250);
+    this.persist();
+    return run;
+  }
+
+  public getToolRunById(id: string): DBToolRun | undefined {
+    return this.db.toolHistory.find((t) => t.id === id);
+  }
+
+  public deleteToolRun(id: string): boolean {
+    const before = this.db.toolHistory.length;
+    this.db.toolHistory = this.db.toolHistory.filter((t) => t.id !== id);
+    if (this.db.toolHistory.length !== before) {
+      this.persist();
+      return true;
+    }
+    return false;
+  }
+
+  // ===== User Developer API Keys (stored hashed, never plaintext) =====
+  public getUserApiKeyMeta(userId: string): Omit<DBUserApiKey, 'keyHash'> | null {
+    const rec = this.db.userApiKeys[userId];
+    if (!rec) return null;
+    return {
+      userId: rec.userId,
+      label: rec.label,
+      keyPrefix: rec.keyPrefix,
+      createdAt: rec.createdAt,
+      rotatedAt: rec.rotatedAt,
+    };
+  }
+
+  public rotateUserApiKey(userId: string, label = 'Default Developer Key'): { key: string; meta: Omit<DBUserApiKey, 'keyHash'> } {
+    const rawKey = `zn_live_${crypto.randomBytes(18).toString('base64url')}`;
+    const keyPrefix = `${rawKey.slice(0, 12)}...${rawKey.slice(-4)}`;
+    const now = new Date().toISOString();
+    const existing = this.db.userApiKeys[userId];
+    const rec: DBUserApiKey = {
+      userId,
+      label: label.slice(0, 80),
+      keyPrefix,
+      keyHash: sha256Hex(rawKey),
+      createdAt: existing?.createdAt || now,
+      rotatedAt: now,
+    };
+    this.db.userApiKeys[userId] = rec;
+    this.logAction('API_KEY_ROTATED', userId, `Rotated developer API key (${keyPrefix})`);
+    this.persist();
+    return {
+      key: rawKey,
+      meta: {
+        userId: rec.userId,
+        label: rec.label,
+        keyPrefix: rec.keyPrefix,
+        createdAt: rec.createdAt,
+        rotatedAt: rec.rotatedAt,
+      },
+    };
+  }
+
+  // ===== Earning Hub Events (AdSense, Microtasks, Referrals, Invoices) =====
+  public getEarningEvents(userId?: string, limit = 60): DBEarningEvent[] {
+    const items = userId ? this.db.earningEvents.filter((e) => e.userId === userId) : this.db.earningEvents;
+    return items.slice(0, limit);
+  }
+
+  public recordEarningEvent(entry: Omit<DBEarningEvent, 'id' | 'createdAt'>): DBEarningEvent {
+    const ev: DBEarningEvent = {
+      ...entry,
+      id: `earn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.db.earningEvents.unshift(ev);
+    if (this.db.earningEvents.length > 500) this.db.earningEvents = this.db.earningEvents.slice(0, 500);
+    this.persist();
+    return ev;
   }
 }
 
